@@ -1,6 +1,7 @@
 const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
 require('dotenv').config();
+const { ensureExtendedSchema, seedExtendedSampleData } = require('./schema');
 
 const DB_HOST = process.env.DB_HOST || 'localhost';
 const DB_USER = process.env.DB_USER || 'root';
@@ -61,6 +62,8 @@ async function initDB() {
       )
     `);
 
+    await ensureExtendedSchema(connection);
+
     console.log('Đang chèn dữ liệu mẫu (Seed Data)...');
     
     // Seed user mặc định
@@ -84,11 +87,19 @@ async function initDB() {
       const categories = [
         ['Lương', 'income', '#3b82f6'],
         ['Tiền thưởng', 'income', '#06b6d4'],
-        ['Ăn uống', 'expense', '#ef4444'],
-        ['Di chuyển', 'expense', '#f59e0b'],
-        ['Giải trí', 'expense', '#f97316'],
-        ['Hóa đơn', 'expense', '#e11d48'],
-        ['Mua sắm', 'expense', '#ec4899']
+        ['Ăn uống', 'expense', '#F57C00'],
+        ['Nhà ở và sinh hoạt', 'expense', '#0288D1'],
+        ['Di chuyển và phương tiện', 'expense', '#FBC02D'],
+        ['Mua sắm', 'expense', '#8D6E63'],
+        ['Sức khỏe và y tế', 'expense', '#00897B'],
+        ['Giáo dục và phát triển bản thân', 'expense', '#3949AB'],
+        ['Giải trí', 'expense', '#AB47BC'],
+        ['Thể thao', 'expense', '#43A047'],
+        ['Gia đình và con cái', 'expense', '#FB8C00'],
+        ['Xã hội và quan hệ', 'expense', '#5E35B1'],
+        ['Thú cưng', 'expense', '#00ACC1'],
+        ['Hóa đơn và dịch vụ định kỳ', 'expense', '#EC407A'],
+        ['Chi phí phát sinh khác', 'expense', '#78909C']
       ];
       
       for (const cat of categories) {
@@ -112,8 +123,8 @@ async function initDB() {
 
       const salaryId = getCatId('Lương');
       const foodId = getCatId('Ăn uống');
-      const transportId = getCatId('Di chuyển');
-      const utilId = getCatId('Hóa đơn');
+      const transportId = getCatId('Di chuyển và phương tiện');
+      const utilId = getCatId('Hóa đơn và dịch vụ định kỳ');
 
       const transactions = [
         [userId, salaryId, 25000000, `${currentYear}-${currentMonth}-05`, 'Lương tháng này'],
@@ -133,6 +144,9 @@ async function initDB() {
       }
       console.log('Đã chèn giao dịch mẫu.');
     }
+
+    await seedExtendedSampleData(connection, userId, 'Người dùng Mẫu', 'test@finapp.vn');
+    console.log('Đã kiểm tra/khởi tạo dữ liệu mẫu Nhóm & Dự án.');
 
     console.log('Hoàn thành khởi tạo Database!');
     await connection.end();

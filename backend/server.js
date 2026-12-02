@@ -4,27 +4,19 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
 const db = require('./database');
+const { authenticateToken, JWT_SECRET } = require('./middleware/auth');
+const { ensureExtendedSchema, seedExtendedSampleData } = require('./schema');
+const groupsRouter = require('./routes/groups');
+const projectsRouter = require('./routes/projects');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const JWT_SECRET = process.env.JWT_SECRET || 'finapp_super_secret_key_123';
 
 app.use(cors());
 app.use(express.json());
 
-// Middleware xác thực token
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  
-  if (!token) return res.status(401).json({ message: 'Không tìm thấy Token xác thực' });
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) return res.status(403).json({ message: 'Token không hợp lệ hoặc đã hết hạn' });
-    req.user = user;
-    next();
-  });
-};
+app.use('/api/groups', groupsRouter);
+app.use('/api/projects', projectsRouter);
 
 // ========================
 // API AUTH
@@ -387,6 +379,21 @@ app.get('/api/categories', authenticateToken, async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server Backend đang chạy tại http://localhost:${PORT}`);
-});
+async function startServer() {
+  try {
+    await ensureExtendedSchema(db);
+    // Nếu tài khoản mẫu tồn tại và chưa có dữ liệu nhóm/dự án mẫu, khởi tạo mẫu để trải nghiệm ngay
+    const [testUsers] = await db.query(`SELECT id, name, email FROM users WHERE email = 'test@finapp.vn' LIMIT 1`);
+    if (testUsers.length > 0) {
+      await seedExtendedSampleData(db, testUsers[0].id, testUsers[0].name, testUsers[0].email);
+    }
+    app.listen(PORT, () => {
+      console.log(`Server Backend đang chạy tại http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error('Lỗi khởi động server:', error);
+    process.exit(1);
+  }
+}
+
+startServer();
