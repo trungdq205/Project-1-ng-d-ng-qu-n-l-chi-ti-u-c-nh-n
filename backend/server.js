@@ -8,6 +8,7 @@ const { authenticateToken, JWT_SECRET } = require('./middleware/auth');
 const { ensureExtendedSchema, seedExtendedSampleData } = require('./schema');
 const groupsRouter = require('./routes/groups');
 const projectsRouter = require('./routes/projects');
+const reportsRouter = require('./routes/reports');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -17,6 +18,7 @@ app.use(express.json());
 
 app.use('/api/groups', groupsRouter);
 app.use('/api/projects', projectsRouter);
+app.use('/api/reports', reportsRouter);
 
 // ========================
 // API AUTH
@@ -234,6 +236,25 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
     `, [userId, currentMonth, currentYear]);
     const transactionDays = txDaysRaw.map(r => r.day);
 
+    // Lấy ngày có giao dịch ở tháng trước & tháng sau (để hiện chấm đỏ mờ ở các ô ngoài tháng trên lịch)
+    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+    const [prevTxDaysRaw] = await db.query(`
+      SELECT DISTINCT DAY(date) as day
+      FROM transactions
+      WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+    `, [userId, prevMonth, prevYear]);
+    const prevMonthTransactionDays = prevTxDaysRaw.map(r => r.day);
+
+    const nextMonth = currentMonth === 12 ? 1 : currentMonth + 1;
+    const nextYear = currentMonth === 12 ? currentYear + 1 : currentYear;
+    const [nextTxDaysRaw] = await db.query(`
+      SELECT DISTINCT DAY(date) as day
+      FROM transactions
+      WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+    `, [userId, nextMonth, nextYear]);
+    const nextMonthTransactionDays = nextTxDaysRaw.map(r => r.day);
+
     // Lấy chi tiết các giao dịch trong tháng
     const [recentTransactions] = await db.query(`
       SELECT t.id, t.amount, t.date, t.description, c.name as category_name, c.type, c.color, DAY(t.date) as event_day
@@ -251,6 +272,8 @@ app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
       incomeByCat,
       weeklyData,
       transactionDays,
+      prevMonthTransactionDays,
+      nextMonthTransactionDays,
       recentTransactions
     });
   } catch (error) {

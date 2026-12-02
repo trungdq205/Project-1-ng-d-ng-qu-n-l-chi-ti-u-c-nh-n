@@ -262,47 +262,85 @@ async function seedExtendedSampleData(db, userId, userName, userEmail) {
   );
 
   if (existingProjects[0].count === 0) {
-    const [pRes] = await db.query(
+    // Dự án mẫu 1: Thuần chi tiêu theo ngân sách cá nhân
+    const [pRes1] = await db.query(
       `INSERT INTO finance_projects (user_id, name, client_name, description, status, total_budget, expected_revenue, start_date, end_date)
        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
       [
         userId,
-        'Phát triển Website TMĐT AlphaShop',
-        'Công ty TNHH Alpha',
-        'Thiết kế UI/UX, xây dựng Backend API và tích hợp cổng thanh toán trực tuyến.',
-        45000000,
-        85000000,
+        'Setup & Decor Góc Làm Việc',
+        'Cá nhân & Không gian sống',
+        'Nâng cấp bàn ghế, màn hình và phụ kiện phục vụ học tập và làm việc tại nhà.',
+        15000000,
+        0,
         today,
-        today
+        null
       ]
     );
-    const projectId = pRes.insertId;
+    const p1Id = pRes1.insertId;
 
     const [b1] = await db.query(
-      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Nhân sự & Freelancer', 28000000, '#3b82f6')`,
-      [projectId]
+      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Bàn & Ghế công thái học', 7500000, '#3b82f6')`,
+      [p1Id]
     );
     const [b2] = await db.query(
-      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Hạ tầng Cloud & Domain', 7000000, '#10b981')`,
-      [projectId]
+      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Màn hình & Phụ kiện', 5500000, '#10b981')`,
+      [p1Id]
     );
     const [b3] = await db.query(
-      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Thiết kế & Bản quyền', 10000000, '#f59e0b')`,
-      [projectId]
+      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Đèn & Trang trí', 2000000, '#f59e0b')`,
+      [p1Id]
     );
 
     await db.query(
       `INSERT INTO project_transactions (project_id, budget_id, type, amount, date, description, status)
        VALUES
-       (?, NULL, 'income', 35000000, ?, 'Khách hàng tạm ứng đợt 1 (40%)', 'approved'),
-       (?, ?, 'expense', 15000000, ?, 'Thanh toán lương Sprint 1 đội Dev', 'approved'),
-       (?, ?, 'expense', 3200000, ?, 'Mua VPS AWS & tên miền .vn 1 năm', 'approved'),
-       (?, ?, 'expense', 6500000, ?, 'Thuê thiết kế bộ UI Figma', 'approved')`,
+       (?, ?, 'expense', 4200000, ?, 'Mua ghế công thái học', 'approved'),
+       (?, ?, 'expense', 2400000, ?, 'Mua bàn gỗ làm việc 1m4', 'approved'),
+       (?, ?, 'expense', 650000, ?, 'Mua đèn treo màn hình & cây xanh', 'approved')`,
       [
-        projectId, today,
-        projectId, b1.insertId, today,
-        projectId, b2.insertId, today,
-        projectId, b3.insertId, today
+        p1Id, b1.insertId, today,
+        p1Id, b1.insertId, today,
+        p1Id, b3.insertId, today
+      ]
+    );
+
+    // Dự án mẫu 2: Dự án cá nhân kiếm thêm (Freelance / Side Project)
+    const [pRes2] = await db.query(
+      `INSERT INTO finance_projects (user_id, name, client_name, description, status, total_budget, expected_revenue, start_date, end_date)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+      [
+        userId,
+        'Làm Website Bán Hoa (Freelance)',
+        'Dự án kiếm thêm',
+        'Nhận thiết kế và triển khai website bán hàng cho người quen.',
+        3000000,
+        12000000,
+        today,
+        null
+      ]
+    );
+    const p2Id = pRes2.insertId;
+
+    const [fb1] = await db.query(
+      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Tên miền & Hosting', 1500000, '#3b82f6')`,
+      [p2Id]
+    );
+    const [fb2] = await db.query(
+      `INSERT INTO project_budgets (project_id, category_name, allocated_amount, color) VALUES (?, 'Theme & Công cụ AI', 1500000, '#8b5cf6')`,
+      [p2Id]
+    );
+
+    await db.query(
+      `INSERT INTO project_transactions (project_id, budget_id, type, amount, date, description, status)
+       VALUES
+       (?, NULL, 'income', 6000000, ?, 'Nhận đặt cọc đợt 1 (50%)', 'approved'),
+       (?, ?, 'expense', 950000, ?, 'Mua tên miền .com và Hosting 1 năm', 'approved'),
+       (?, ?, 'expense', 500000, ?, 'Mua gói công cụ thiết kế hỗ trợ', 'approved')`,
+      [
+        p2Id, today,
+        p2Id, fb1.insertId, today,
+        p2Id, fb2.insertId, today
       ]
     );
   }

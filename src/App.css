@@ -257,6 +257,16 @@
   to { transform: scale(1); opacity: 1; }
 }
 
+@keyframes micPulse {
+  0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.55); }
+  70% { box-shadow: 0 0 0 18px rgba(244, 63, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+}
+
+.mic-listening {
+  animation: micPulse 1.4s infinite;
+}
+
 .chat-header {
   background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
   color: white;

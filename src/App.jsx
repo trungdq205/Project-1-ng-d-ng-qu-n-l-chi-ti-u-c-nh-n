@@ -200,6 +200,8 @@ function App() {
                 selectedMonth={selectedMonth} 
                 setSelectedMonth={setSelectedMonth} 
                 transactionDays={dashboardData.transactionDays} 
+                prevMonthTransactionDays={dashboardData.prevMonthTransactionDays}
+                nextMonthTransactionDays={dashboardData.nextMonthTransactionDays}
                 monthlyTransactions={dashboardData.recentTransactions} 
                 language={language}
                 currency={currency}
@@ -241,7 +243,7 @@ function App() {
           />
         ) : activeTab === 'reports' ? (
           <Reports 
-            dashboardData={dashboardData}
+            selectedMonth={selectedMonth}
             language={language} 
             currency={currency} 
           />

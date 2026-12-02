@@ -3,7 +3,16 @@ import { ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
 import { getExpenseColor } from './colors';
 import { getTranslation, formatCurrency } from './utils';
 
-const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [], monthlyTransactions = [], language = 'vi', currency = 'VND' }) => {
+const CalendarWidget = ({
+  selectedMonth,
+  setSelectedMonth,
+  transactionDays = [],
+  prevMonthTransactionDays = [],
+  nextMonthTransactionDays = [],
+  monthlyTransactions = [],
+  language = 'vi',
+  currency = 'VND'
+}) => {
   // language and currency are received as props to reactively trigger re-render
   
   const daysOfWeek = language === 'vi'
@@ -44,7 +53,12 @@ const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [],
   const days = [];
   
   for (let i = startDay - 1; i >= 0; i--) {
-    days.push({ num: daysPrevMonth - i, otherMonth: true });
+    const dayNum = daysPrevMonth - i;
+    days.push({
+      num: dayNum,
+      otherMonth: true,
+      event: prevMonthTransactionDays.includes(dayNum)
+    });
   }
   
   const today = new Date();
@@ -63,7 +77,11 @@ const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [],
   
   const remainingCells = 42 - days.length;
   for (let i = 1; i <= remainingCells; i++) {
-    days.push({ num: i, otherMonth: true });
+    days.push({
+      num: i,
+      otherMonth: true,
+      event: nextMonthTransactionDays.includes(i)
+    });
   }
 
   return (

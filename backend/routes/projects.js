@@ -11,8 +11,8 @@ router.get('/', authenticateToken, async (req, res) => {
   try {
     const [projects] = await db.query(
       `SELECT p.*,
-        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.project_id = p.id AND pt.type = 'income' AND pt.status = 'approved'), 0) as total_income,
-        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.project_id = p.id AND pt.type = 'expense' AND pt.status = 'approved'), 0) as total_expense
+        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.project_id = p.id AND pt.type = 'income'), 0) as total_income,
+        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.project_id = p.id AND pt.type = 'expense'), 0) as total_expense
        FROM finance_projects p
        WHERE p.user_id = ?
        ORDER BY p.created_at DESC`,
@@ -175,7 +175,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
 
     const [budgets] = await db.query(
       `SELECT pb.*,
-        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.budget_id = pb.id AND pt.type = 'expense' AND pt.status = 'approved'), 0) as spent_amount
+        COALESCE((SELECT SUM(pt.amount) FROM project_transactions pt WHERE pt.budget_id = pb.id AND pt.type = 'expense'), 0) as spent_amount
        FROM project_budgets pb
        WHERE pb.project_id = ?
        ORDER BY pb.id ASC`,
@@ -191,15 +191,11 @@ router.get('/:id', authenticateToken, async (req, res) => {
       [projectId]
     );
 
-    const approvedTx = transactions.filter((t) => t.status === 'approved');
-    const totalIncome = approvedTx
+    const totalIncome = transactions
       .filter((t) => t.type === 'income')
       .reduce((acc, t) => acc + Number(t.amount), 0);
-    const totalExpense = approvedTx
+    const totalExpense = transactions
       .filter((t) => t.type === 'expense')
-      .reduce((acc, t) => acc + Number(t.amount), 0);
-    const pendingExpense = transactions
-      .filter((t) => t.status === 'pending' && t.type === 'expense')
       .reduce((acc, t) => acc + Number(t.amount), 0);
 
     const totalBudget = Number(project.total_budget);
@@ -231,7 +227,6 @@ router.get('/:id', authenticateToken, async (req, res) => {
       summary: {
         totalIncome,
         totalExpense,
-        pendingExpense,
         netProfit,
         profitMargin,
         roi,
