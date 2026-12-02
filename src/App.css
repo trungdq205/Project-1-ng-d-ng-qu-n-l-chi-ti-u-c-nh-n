@@ -232,7 +232,13 @@
 }
 
 .chat-window {
+  position: relative;
   width: 380px;
+  height: 500px;
+  min-width: 300px;
+  min-height: 340px;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 64px);
   background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
@@ -267,7 +273,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  height: 360px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 

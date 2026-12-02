@@ -1,7 +1,51 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Calendar, FileText } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Calendar,
+  FileText,
+  Banknote,
+  Gift,
+  Utensils,
+  Home,
+  Car,
+  ShoppingBag,
+  HeartPulse,
+  GraduationCap,
+  Gamepad2,
+  Dumbbell,
+  Users,
+  HeartHandshake,
+  PawPrint,
+  Receipt,
+  MoreHorizontal,
+  Tag
+} from 'lucide-react';
 import { getExpenseColor } from './colors';
 import { getTranslation, formatCurrency } from './utils';
+
+const getCategoryIcon = (name) => {
+  const map = {
+    'Lương': Banknote,
+    'Tiền thưởng': Gift,
+    'Ăn uống': Utensils,
+    'Nhà ở và sinh hoạt': Home,
+    'Di chuyển và phương tiện': Car,
+    'Di chuyển': Car,
+    'Mua sắm': ShoppingBag,
+    'Sức khỏe và y tế': HeartPulse,
+    'Giáo dục và phát triển bản thân': GraduationCap,
+    'Giải trí': Gamepad2,
+    'Thể thao': Dumbbell,
+    'Gia đình và con cái': Users,
+    'Xã hội và quan hệ': HeartHandshake,
+    'Thú cưng': PawPrint,
+    'Hóa đơn và dịch vụ định kỳ': Receipt,
+    'Hóa đơn': Receipt,
+    'Chi phí phát sinh khác': MoreHorizontal,
+  };
+  return map[name] || Tag;
+};
 
 const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' }) => {
   const [transactions, setTransactions] = useState([]);
@@ -183,24 +227,133 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
 
       {/* Modal Thêm Giao Dịch */}
       {isModalOpen && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <div className="glass-card" style={{ width: '100%', maxWidth: '400px', padding: '30px', animation: 'scaleUp 0.3s ease' }}>
-            <h3 style={{ marginTop: 0, marginBottom: '20px', fontSize: '1.2rem' }}>{getTranslation('addTransaction')}</h3>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="glass-card" style={{ width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', padding: '28px', background: 'var(--secondary-bg)', animation: 'scaleUp 0.3s ease' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '18px', fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-dark)' }}>{getTranslation('addTransaction')}</h3>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               
               <div>
-                <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{getTranslation('category')}</label>
-                <select 
-                  value={categoryId} 
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-primary)', color: 'var(--text-primary)', outline: 'none' }}
-                >
-                  {categories.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.type === 'income' ? getTranslation('thu') : getTranslation('chi')})
-                    </option>
-                  ))}
-                </select>
+                <label style={{ display: 'block', marginBottom: '10px', fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{getTranslation('category')}</label>
+                
+                {/* Phần 1: Thu nhập */}
+                <div style={{ marginBottom: '14px' }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#10b981', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }} />
+                    {getTranslation('income')} ({getTranslation('thu')})
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: '10px' }}>
+                    {categories.filter(c => c.type === 'income').map((c) => {
+                      const IconComp = getCategoryIcon(c.name);
+                      const isSelected = String(categoryId) === String(c.id);
+                      const catColor = c.color || '#10b981';
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setCategoryId(c.id)}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'flex-start',
+                            gap: '8px',
+                            padding: '10px 6px',
+                            borderRadius: '14px',
+                            cursor: 'pointer',
+                            border: isSelected ? `2px solid ${catColor}` : '1px solid var(--input-border)',
+                            background: isSelected ? `${catColor}18` : 'var(--input-bg)',
+                            boxShadow: isSelected ? `0 4px 12px ${catColor}25` : 'none',
+                            transition: 'all 0.18s ease'
+                          }}
+                        >
+                          <div style={{
+                            width: '42px',
+                            height: '42px',
+                            borderRadius: '12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            background: isSelected ? catColor : `${catColor}20`,
+                            color: isSelected ? 'white' : catColor,
+                            transition: 'all 0.18s ease'
+                          }}>
+                            <IconComp size={22} />
+                          </div>
+                          <span style={{
+                            fontSize: '0.78rem',
+                            fontWeight: isSelected ? 700 : 500,
+                            color: 'var(--text-dark)',
+                            textAlign: 'center',
+                            lineHeight: 1.25,
+                            wordBreak: 'break-word'
+                          }}>
+                            {c.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Phần 2: Chi tiêu */}
+                <div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f43f5e', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f43f5e' }} />
+                    {getTranslation('expense')} ({getTranslation('chi')})
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: '10px' }}>
+                    {categories.filter(c => c.type === 'expense').map((c, idx) => {
+                      const IconComp = getCategoryIcon(c.name);
+                      const isSelected = String(categoryId) === String(c.id);
+                      const catColor = getExpenseColor(c.name, idx);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setCategoryId(c.id)}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'flex-start',
+                            gap: '8px',
+                            padding: '10px 6px',
+                            borderRadius: '14px',
+                            cursor: 'pointer',
+                            border: isSelected ? `2px solid ${catColor}` : '1px solid var(--input-border)',
+                            background: isSelected ? `${catColor}18` : 'var(--input-bg)',
+                            boxShadow: isSelected ? `0 4px 12px ${catColor}25` : 'none',
+                            transition: 'all 0.18s ease'
+                          }}
+                        >
+                          <div style={{
+                            width: '42px',
+                            height: '42px',
+                            borderRadius: '12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            background: isSelected ? catColor : `${catColor}20`,
+                            color: isSelected ? 'white' : catColor,
+                            transition: 'all 0.18s ease'
+                          }}>
+                            <IconComp size={22} />
+                          </div>
+                          <span style={{
+                            fontSize: '0.78rem',
+                            fontWeight: isSelected ? 700 : 500,
+                            color: 'var(--text-dark)',
+                            textAlign: 'center',
+                            lineHeight: 1.25,
+                            wordBreak: 'break-word'
+                          }}>
+                            {c.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div>

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
   LayoutDashboard, 
-  Wallet, 
+  Users,
+  Briefcase,
   PieChart as PieChartIcon, 
   Settings, 
   LogOut,
@@ -12,10 +13,11 @@ import {
 import './App.css';
 import CalendarWidget from './CalendarWidget';
 import SummaryStats from './SummaryStats';
-import { ChartsRow } from './Charts';
 import FinBot from './FinBot';
 import Login from './Login';
 import Transactions from './Transactions';
+import GroupFinance from './GroupFinance';
+import ProjectFinance from './ProjectFinance';
 import Reports from './Reports';
 import SettingsView from './SettingsView';
 import { getTranslation, formatCurrency } from './utils';
@@ -133,9 +135,13 @@ function App() {
             <LayoutDashboard size={20} />
             <span>{getTranslation('overview')}</span>
           </a>
-          <a href="#" className={`menu-item ${activeTab === 'transactions' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setActiveTab('transactions'); }}>
-            <Wallet size={20} />
-            <span>{getTranslation('transactions')}</span>
+          <a href="#" className={`menu-item ${activeTab === 'groups' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setActiveTab('groups'); }}>
+            <Users size={20} />
+            <span>{getTranslation('groups')}</span>
+          </a>
+          <a href="#" className={`menu-item ${activeTab === 'projects' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setActiveTab('projects'); }}>
+            <Briefcase size={20} />
+            <span>{getTranslation('projects')}</span>
           </a>
           <a href="#" className={`menu-item ${activeTab === 'reports' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setActiveTab('reports'); }}>
             <PieChartIcon size={20} />
@@ -157,7 +163,17 @@ function App() {
         {/* Tiêu đề trên cùng */}
         <header className="top-header animate-fade-in-up" style={{ animationDelay: '0.1s' }}>
           <div className="page-title">
-            {activeTab === 'overview' ? getTranslation('overviewReport') : activeTab === 'transactions' ? getTranslation('manageTransactions') : activeTab === 'reports' ? getTranslation('detailedReports') : activeTab === 'settings' ? getTranslation('settingsTitle') : getTranslation('finapp')}
+            {activeTab === 'overview'
+              ? getTranslation('overviewReport')
+              : activeTab === 'groups'
+              ? getTranslation('groupFinanceTitle')
+              : activeTab === 'projects'
+              ? getTranslation('projectFinanceTitle')
+              : activeTab === 'reports'
+              ? getTranslation('detailedReports')
+              : activeTab === 'settings'
+              ? getTranslation('settingsTitle')
+              : getTranslation('finapp')}
           </div>
           
           <div className="header-right">
@@ -205,24 +221,27 @@ function App() {
               </div>
               
               <div className="animate-fade-in-up" style={{ animationDelay: '0.4s' }}>
-                <ChartsRow 
-                   categoryData={dashboardData.expenseByCat} 
-                   weeklyData={dashboardData.weeklyData} 
-                   incomeData={dashboardData.incomeByCat} 
-                   language={language}
-                   currency={currency}
+                <Transactions 
+                   onTransactionAdded={handleTransactionAdded} 
+                   language={language} 
+                   currency={currency} 
                 />
               </div>
             </div>
           </div>
-        ) : activeTab === 'transactions' ? (
-          <Transactions 
-            onTransactionAdded={handleTransactionAdded} 
-            language={language} 
-            currency={currency} 
+        ) : activeTab === 'groups' ? (
+          <GroupFinance
+            language={language}
+            currency={currency}
+          />
+        ) : activeTab === 'projects' ? (
+          <ProjectFinance
+            language={language}
+            currency={currency}
           />
         ) : activeTab === 'reports' ? (
           <Reports 
+            dashboardData={dashboardData}
             language={language} 
             currency={currency} 
           />

@@ -3,8 +3,9 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { AlertCircle } from 'lucide-react';
 import { getExpenseColor } from './colors';
 import { getTranslation, formatCurrency, formatCurrencyCompact } from './utils';
+import { ChartsRow } from './Charts';
 
-const Reports = ({ language = 'vi', currency = 'VND' }) => {
+const Reports = ({ dashboardData, language = 'vi', currency = 'VND' }) => {
   const [reportData, setReportData] = useState({ trendData: [], allTimeData: [], topSpends: [] });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -79,7 +80,18 @@ const Reports = ({ language = 'vi', currency = 'VND' }) => {
         )}
       </div>
 
-      {/* HÀNG 2: Biểu đồ cột kép Thu Chi 6 tháng */}
+      {/* HÀNG 2: Phân bổ Chi tiêu, Thu nhập & Thống kê theo tuần */}
+      <div style={{ marginBottom: '32px' }}>
+        <ChartsRow
+          categoryData={dashboardData?.expenseByCat}
+          weeklyData={dashboardData?.weeklyData}
+          incomeData={dashboardData?.incomeByCat}
+          language={language}
+          currency={currency}
+        />
+      </div>
+
+      {/* HÀNG 3: Biểu đồ cột kép Thu Chi 6 tháng */}
       <div className="glass-card" style={{ marginBottom: '32px' }}>
         <div className="chart-title">{getTranslation('cashflowReport', language)}</div>
         <div style={{ height: '350px' }}>

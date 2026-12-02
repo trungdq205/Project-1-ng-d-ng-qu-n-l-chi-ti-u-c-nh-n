@@ -56,7 +56,8 @@ const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [],
     days.push({ 
       num: i, 
       event: transactionDays.includes(i),
-      active: i === selectedDay
+      active: i === selectedDay,
+      isToday: isCurrentMonth && i === today.getDate()
     });
   }
   
@@ -134,9 +135,12 @@ const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [],
             const isEvent = day.event;
             const isActive = day.active;
             const isOther = day.otherMonth;
+            const isToday = day.isToday;
             
             return (
-              <div key={index} style={{
+              <div key={index}
+              title={isToday ? (language === 'vi' ? 'Hôm nay' : 'Today') : undefined}
+              style={{
                 position: 'relative',
                 display: 'flex',
                 justifyContent: 'center',
@@ -146,18 +150,21 @@ const CalendarWidget = ({ selectedMonth, setSelectedMonth, transactionDays = [],
                 margin: '0 auto',
                 borderRadius: '14px',
                 cursor: 'pointer',
-                fontWeight: isActive ? '700' : '500',
-                color: isOther ? 'var(--text-light)' : (isActive ? 'white' : 'var(--text-dark)'),
+                fontWeight: isActive || isToday ? '700' : '500',
+                color: isOther ? 'var(--text-light)' : (isActive ? 'white' : (isToday ? 'var(--accent-blue)' : 'var(--text-dark)')),
                 opacity: isOther ? 0.4 : 1,
-                background: isActive ? 'var(--gradient-savings)' : 'transparent',
+                background: isActive ? 'var(--gradient-savings)' : (isToday ? 'rgba(59, 130, 246, 0.1)' : 'transparent'),
+                border: isToday && !isActive ? '2px solid var(--accent-blue)' : '2px solid transparent',
+                outline: isToday && isActive ? '2px solid rgba(59, 130, 246, 0.35)' : 'none',
+                outlineOffset: '2px',
                 boxShadow: isActive ? '0 8px 20px -6px rgba(59, 130, 246, 0.5)' : 'none',
                 transition: 'all 0.2s ease'
               }}
               onClick={() => {
                 if (!isOther) setSelectedDay(prev => prev === day.num ? null : day.num);
               }}
-              onMouseEnter={(e) => { if(!isActive) e.currentTarget.style.background = 'var(--primary-bg)'; }}
-              onMouseLeave={(e) => { if(!isActive) e.currentTarget.style.background = 'transparent'; }}
+              onMouseEnter={(e) => { if(!isActive) e.currentTarget.style.background = isToday ? 'rgba(59, 130, 246, 0.18)' : 'var(--primary-bg)'; }}
+              onMouseLeave={(e) => { if(!isActive) e.currentTarget.style.background = isToday ? 'rgba(59, 130, 246, 0.1)' : 'transparent'; }}
               >
                 {day.num}
                 {isEvent && !isActive && (

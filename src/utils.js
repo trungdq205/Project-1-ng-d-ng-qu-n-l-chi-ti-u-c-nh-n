@@ -2,6 +2,8 @@ const TRANSLATIONS = {
   vi: {
     overview: 'Tổng quan',
     transactions: 'Giao dịch',
+    groups: 'Tài chính Nhóm',
+    projects: 'Tài chính Dự án',
     reports: 'Báo cáo',
     settings: 'Cài đặt',
     logout: 'Đăng xuất',
@@ -13,8 +15,10 @@ const TRANSLATIONS = {
     budgetOk: 'Chi tiêu trong hạn mức',
     savingsTargetWarning: 'Chưa đạt mục tiêu tiết kiệm',
     savingsTargetOk: 'Đạt mục tiêu tiết kiệm',
-    overviewReport: 'Báo cáo Tổng quan',
+    overviewReport: 'Tổng quan',
     manageTransactions: 'Quản lý Giao dịch',
+    groupFinanceTitle: 'Quản lý Tài chính Nhóm',
+    projectFinanceTitle: 'Quản lý Tài chính Dự án',
     detailedReports: 'Báo cáo Chi tiết',
     settingsTitle: 'Cấu hình Cài đặt',
     systemSettings: 'Cài đặt Hệ thống',
@@ -78,7 +82,7 @@ const TRANSLATIONS = {
     deleteConfirm: 'Bạn có chắc chắn muốn xóa giao dịch này?',
     alertFillAll: 'Vui lòng điền đủ thông tin',
     alertAddFail: 'Thêm giao dịch thất bại',
-    spendingCalendar: 'Lịch Chi Tiêu',
+    spendingCalendar: 'Lịch',
     noTransactionsForDay: 'Ngày này chưa có giao dịch',
     detailsForDay: 'Chi tiết ngày',
     spendingAllocation: 'Phân bổ Chi tiêu',
@@ -105,6 +109,8 @@ const TRANSLATIONS = {
   en: {
     overview: 'Overview',
     transactions: 'Transactions',
+    groups: 'Group Finance',
+    projects: 'Project Finance',
     reports: 'Reports',
     settings: 'Settings',
     logout: 'Logout',
@@ -116,8 +122,10 @@ const TRANSLATIONS = {
     budgetOk: 'Within budget limit',
     savingsTargetWarning: 'Below savings target',
     savingsTargetOk: 'Savings target achieved',
-    overviewReport: 'Overview Dashboard',
+    overviewReport: 'Overview',
     manageTransactions: 'Manage Transactions',
+    groupFinanceTitle: 'Group Finance Management',
+    projectFinanceTitle: 'Project Finance Management',
     detailedReports: 'Detailed Reports',
     settingsTitle: 'Settings Configuration',
     systemSettings: 'System Settings',
@@ -181,7 +189,7 @@ const TRANSLATIONS = {
     deleteConfirm: 'Are you sure you want to delete this transaction?',
     alertFillAll: 'Please fill in all fields',
     alertAddFail: 'Failed to add transaction',
-    spendingCalendar: 'Spending Calendar',
+    spendingCalendar: 'Calendar',
     noTransactionsForDay: 'No transactions for this day',
     detailsForDay: 'Details for',
     spendingAllocation: 'Spending Allocation',
@@ -210,7 +218,7 @@ const TRANSLATIONS = {
 export const formatCurrency = (amount, currency, language) => {
   const activeCurrency = currency || localStorage.getItem('currency') || 'VND';
   const activeLanguage = language || localStorage.getItem('language') || 'vi';
-  
+
   if (activeCurrency === 'USD') {
     // 1 USD = 26000 VND
     const usdAmount = amount / 26000;
@@ -233,7 +241,7 @@ export const formatCurrency = (amount, currency, language) => {
 export const formatCurrencyCompact = (amount, currency, language) => {
   const activeCurrency = currency || localStorage.getItem('currency') || 'VND';
   const activeLanguage = language || localStorage.getItem('language') || 'vi';
-  
+
   if (activeCurrency === 'USD') {
     const usdAmount = amount / 26000;
     const sign = usdAmount < 0 ? '-' : '';
