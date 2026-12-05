@@ -5,20 +5,45 @@ const jwt = require('jsonwebtoken');
 require('dotenv').config();
 const db = require('./database');
 const { authenticateToken, JWT_SECRET } = require('./middleware/auth');
-const { ensureExtendedSchema, seedExtendedSampleData } = require('./schema');
+const { ensureExtendedSchema, seedExtendedSampleData, ensureUserDefaultWallet } = require('./schema');
+const { createRateLimiter } = require('./src/middlewares/rateLimit.middleware');
+const { errorHandler, asyncHandler } = require('./src/middlewares/error.middleware');
+const walletService = require('./src/services/wallet.service');
+const budgetService = require('./src/services/budget.service');
+const recurringService = require('./src/services/recurring.service');
+const transactionService = require('./src/services/transaction.service');
+
 const groupsRouter = require('./routes/groups');
 const projectsRouter = require('./routes/projects');
 const reportsRouter = require('./routes/reports');
+const settingsRouter = require('./routes/settings');
+const walletsRouter = require('./src/routes/wallets.routes');
+const budgetsRouter = require('./src/routes/budgets.routes');
+const recurringRouter = require('./src/routes/recurring.routes');
+const aiRouter = require('./src/routes/ai.routes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+
+// Bảo vệ API Auth chống brute-force
+const authLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 25,
+  message: 'Quá nhiều lần đăng nhập/đăng ký. Vui lòng thử lại sau 1 phút.'
+});
+app.use('/api/auth', authLimiter);
 
 app.use('/api/groups', groupsRouter);
 app.use('/api/projects', projectsRouter);
 app.use('/api/reports', reportsRouter);
+app.use('/api/settings', settingsRouter);
+app.use('/api/wallets', walletsRouter);
+app.use('/api/budgets', budgetsRouter);
+app.use('/api/recurring', recurringRouter);
+app.use('/api/ai', aiRouter);
 
 // ========================
 // API AUTH
@@ -41,6 +66,11 @@ app.post('/api/auth/register', async (req, res) => {
       [name, email, hashedPassword]
     );
 
+    await ensureUserDefaultWallet(db, result.insertId);
+    await db.query(
+      'UPDATE data_shares SET recipient_user_id = ? WHERE LOWER(recipient_email) = LOWER(?) AND recipient_user_id IS NULL',
+      [result.insertId, email]
+    );
     res.status(201).json({ message: 'Đăng ký thành công', userId: result.insertId });
   } catch (error) {
     console.error(error);
@@ -65,7 +95,13 @@ app.post('/api/auth/login', async (req, res) => {
     res.json({
       message: 'Đăng nhập thành công',
       token,
-      user: { id: user.id, name: user.name, email: user.email }
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        monthlyBudgetLimit: Number(user.monthly_budget_limit ?? 10000000),
+        savingsTargetRate: Number(user.savings_target_rate ?? 20)
+      }
     });
   } catch (error) {
     console.error(error);
@@ -81,9 +117,19 @@ app.post('/api/auth/login', async (req, res) => {
 app.get('/api/user/profile', authenticateToken, async (req, res) => {
   const userId = req.user.id;
   try {
-    const [users] = await db.query('SELECT id, name, email FROM users WHERE id = ?', [userId]);
+    const [users] = await db.query(
+      'SELECT id, name, email, monthly_budget_limit, savings_target_rate FROM users WHERE id = ?',
+      [userId]
+    );
     if (users.length === 0) return res.status(404).json({ message: 'Không tìm thấy người dùng' });
-    res.json(users[0]);
+    const u = users[0];
+    res.json({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      monthlyBudgetLimit: Number(u.monthly_budget_limit ?? 10000000),
+      savingsTargetRate: Number(u.savings_target_rate ?? 20)
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Lỗi server' });
@@ -136,271 +182,268 @@ app.put('/api/user/password', authenticateToken, async (req, res) => {
   }
 });
 
+// 4. Lưu hạn mức chi tiêu tháng & mục tiêu tiết kiệm tháng theo từng user
+app.put('/api/user/financial-preferences', authenticateToken, async (req, res) => {
+  const userId = req.user.id;
+  const rawLimit = req.body.monthly_budget_limit ?? req.body.monthlyBudgetLimit;
+  const rawRate = req.body.savings_target_rate ?? req.body.savingsTargetRate;
+
+  const monthlyBudgetLimit = rawLimit !== undefined ? Number(rawLimit) : undefined;
+  const savingsTargetRate = rawRate !== undefined ? Number(rawRate) : undefined;
+
+  if (monthlyBudgetLimit !== undefined && (!Number.isFinite(monthlyBudgetLimit) || monthlyBudgetLimit < 0)) {
+    return res.status(400).json({ message: 'Hạn mức chi tiêu tháng không hợp lệ' });
+  }
+  if (savingsTargetRate !== undefined && (!Number.isFinite(savingsTargetRate) || savingsTargetRate < 0 || savingsTargetRate > 100)) {
+    return res.status(400).json({ message: 'Mục tiêu tiết kiệm phải nằm trong khoảng 0% - 100%' });
+  }
+
+  try {
+    const [rows] = await db.query(
+      'SELECT monthly_budget_limit, savings_target_rate FROM users WHERE id = ?',
+      [userId]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Không tìm thấy người dùng' });
+
+    const nextLimit = monthlyBudgetLimit !== undefined ? monthlyBudgetLimit : Number(rows[0].monthly_budget_limit ?? 10000000);
+    const nextRate = savingsTargetRate !== undefined ? Math.round(savingsTargetRate) : Number(rows[0].savings_target_rate ?? 20);
+
+    await db.query(
+      'UPDATE users SET monthly_budget_limit = ?, savings_target_rate = ? WHERE id = ?',
+      [nextLimit, nextRate, userId]
+    );
+
+    res.json({
+      message: 'Đã lưu cấu hình hạn mức & mục tiêu tiết kiệm',
+      monthlyBudgetLimit: nextLimit,
+      savingsTargetRate: nextRate
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: 'Lỗi server' });
+  }
+});
+
 // ========================
 // API DASHBOARD & TRANSACTIONS
 // ========================
 
-// Lấy thống kê tổng quan (Thu, Chi, Số Dư)
-app.get('/api/dashboard/summary', authenticateToken, async (req, res) => {
+// Lấy thống kê tổng quan (Thu, Chi, Số Dư, Đa ví, Cảnh báo Ngân sách)
+app.get('/api/dashboard/summary', authenticateToken, asyncHandler(async (req, res) => {
   const userId = req.user.id;
-  try {
-    const currentMonth = req.query.month ? parseInt(req.query.month) : new Date().getMonth() + 1;
-    const currentYear = req.query.year ? parseInt(req.query.year) : new Date().getFullYear();
+  const currentMonth = req.query.month ? parseInt(req.query.month, 10) : new Date().getMonth() + 1;
+  const currentYear = req.query.year ? parseInt(req.query.year, 10) : new Date().getFullYear();
 
-    const [results] = await db.query(`
-      SELECT 
-        c.type,
-        SUM(t.amount) as total
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? 
-        AND MONTH(t.date) = ? 
-        AND YEAR(t.date) = ?
-      GROUP BY c.type
-    `, [userId, currentMonth, currentYear]);
+  // Tự động thực thi giao dịch định kỳ đến hạn (nếu có)
+  await recurringService.executeDueRecurring(userId);
 
-    let totalIncome = 0;
-    let totalExpense = 0;
+  const [results] = await db.query(`
+    SELECT 
+      COALESCE(t.type, c.type) as txType,
+      SUM(t.amount) as total
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    WHERE t.user_id = ? 
+      AND MONTH(t.date) = ? 
+      AND YEAR(t.date) = ?
+      AND COALESCE(t.type, c.type) IN ('income', 'expense')
+    GROUP BY txType
+  `, [userId, currentMonth, currentYear]);
 
-    results.forEach(row => {
-      if (row.type === 'income') totalIncome += Number(row.total);
-      if (row.type === 'expense') totalExpense += Number(row.total);
-    });
+  let totalIncome = 0;
+  let totalExpense = 0;
 
-    // Tính "Số dư hiện tại" từ TOÀN BỘ giao dịch (không phụ thuộc tháng đang xem)
-    const [allTimeResult] = await db.query(`
-      SELECT 
-        SUM(CASE WHEN c.type = 'income' THEN t.amount ELSE 0 END) as allIncome,
-        SUM(CASE WHEN c.type = 'expense' THEN t.amount ELSE 0 END) as allExpense
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ?
-    `, [userId]);
+  results.forEach(row => {
+    if (row.txType === 'income') totalIncome += Number(row.total);
+    if (row.txType === 'expense') totalExpense += Number(row.total);
+  });
 
-    const currentBalance = Number(allTimeResult[0].allIncome || 0) - Number(allTimeResult[0].allExpense || 0);
+  // Tính số dư khả dụng & tài sản ròng từ bảng wallets
+  const { wallets, summary: walletSummary } = await walletService.listWalletsWithSummary(userId);
+  const currentBalance = walletSummary.liquidCash;
 
-    // Chi tiết theo danh mục (chỉ tính chi phí)
-    const [expenseByCat] = await db.query(`
-      SELECT c.name as name, SUM(t.amount) as amount, c.color
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? AND c.type = 'expense' 
-        AND MONTH(t.date) = ? AND YEAR(t.date) = ?
-      GROUP BY c.id
-    `, [userId, currentMonth, currentYear]);
+  // Cảnh báo ngân sách tháng đang xem
+  const budgets = await budgetService.getMonthlyBudgets(userId, currentMonth, currentYear);
+  const budgetAlerts = budgets.filter((b) => b.alertStatus !== 'ok');
 
-    // Chi tiết thu nhập theo danh mục
-    const [incomeByCat] = await db.query(`
-      SELECT c.name as name, SUM(t.amount) as amount, c.color
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? AND c.type = 'income' 
-        AND MONTH(t.date) = ? AND YEAR(t.date) = ?
-      GROUP BY c.id
-    `, [userId, currentMonth, currentYear]);
+  // Chi tiết theo danh mục (chỉ tính chi phí)
+  const [expenseByCat] = await db.query(`
+    SELECT c.name as name, SUM(t.amount) as amount, c.color
+    FROM transactions t
+    JOIN categories c ON t.category_id = c.id
+    WHERE t.user_id = ? AND COALESCE(t.type, c.type) = 'expense' 
+      AND MONTH(t.date) = ? AND YEAR(t.date) = ?
+    GROUP BY c.id, c.name, c.color
+  `, [userId, currentMonth, currentYear]);
 
-    // Thống kê thu nhập và chi tiêu theo tuần (trong tháng được chọn)
-    const [weeklyRaw] = await db.query(`
-      SELECT 
-        FLOOR((DAY(t.date) - 1) / 7) + 1 AS week,
-        c.type,
-        SUM(t.amount) as amount
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ?
-        AND MONTH(t.date) = ? AND YEAR(t.date) = ?
-      GROUP BY week, c.type
-      ORDER BY week ASC
-    `, [userId, currentMonth, currentYear]);
+  // Chi tiết thu nhập theo danh mục
+  const [incomeByCat] = await db.query(`
+    SELECT c.name as name, SUM(t.amount) as amount, c.color
+    FROM transactions t
+    JOIN categories c ON t.category_id = c.id
+    WHERE t.user_id = ? AND COALESCE(t.type, c.type) = 'income' 
+      AND MONTH(t.date) = ? AND YEAR(t.date) = ?
+    GROUP BY c.id, c.name, c.color
+  `, [userId, currentMonth, currentYear]);
 
-    const weeklyData = [
-      { name: 'Tuần 1', income: 0, expense: 0 },
-      { name: 'Tuần 2', income: 0, expense: 0 },
-      { name: 'Tuần 3', income: 0, expense: 0 },
-      { name: 'Tuần 4', income: 0, expense: 0 },
-    ];
-    weeklyRaw.forEach(row => {
-      const weekIndex = Math.min(Number(row.week) - 1, 3);
-      if (row.type === 'income') {
-        weeklyData[weekIndex].income += Number(row.amount);
-      } else if (row.type === 'expense') {
-        weeklyData[weekIndex].expense += Number(row.amount);
-      }
-    });
+  // Thống kê thu nhập và chi tiêu theo tuần (trong tháng được chọn)
+  const [weeklyRaw] = await db.query(`
+    SELECT 
+      FLOOR((DAY(t.date) - 1) / 7) + 1 AS week,
+      COALESCE(t.type, c.type) as txType,
+      SUM(t.amount) as amount
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    WHERE t.user_id = ?
+      AND MONTH(t.date) = ? AND YEAR(t.date) = ?
+      AND COALESCE(t.type, c.type) IN ('income', 'expense')
+    GROUP BY week, txType
+    ORDER BY week ASC
+  `, [userId, currentMonth, currentYear]);
 
-    // Lấy danh sách các ngày có giao dịch trong tháng
-    const [txDaysRaw] = await db.query(`
-      SELECT DISTINCT DAY(date) as day
-      FROM transactions
-      WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
-    `, [userId, currentMonth, currentYear]);
-    const transactionDays = txDaysRaw.map(r => r.day);
-
-    // Lấy ngày có giao dịch ở tháng trước & tháng sau (để hiện chấm đỏ mờ ở các ô ngoài tháng trên lịch)
-    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
-    const [prevTxDaysRaw] = await db.query(`
-      SELECT DISTINCT DAY(date) as day
-      FROM transactions
-      WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
-    `, [userId, prevMonth, prevYear]);
-    const prevMonthTransactionDays = prevTxDaysRaw.map(r => r.day);
-
-    const nextMonth = currentMonth === 12 ? 1 : currentMonth + 1;
-    const nextYear = currentMonth === 12 ? currentYear + 1 : currentYear;
-    const [nextTxDaysRaw] = await db.query(`
-      SELECT DISTINCT DAY(date) as day
-      FROM transactions
-      WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
-    `, [userId, nextMonth, nextYear]);
-    const nextMonthTransactionDays = nextTxDaysRaw.map(r => r.day);
-
-    // Lấy chi tiết các giao dịch trong tháng
-    const [recentTransactions] = await db.query(`
-      SELECT t.id, t.amount, t.date, t.description, c.name as category_name, c.type, c.color, DAY(t.date) as event_day
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? AND MONTH(t.date) = ? AND YEAR(t.date) = ?
-      ORDER BY t.date DESC, t.id DESC
-    `, [userId, currentMonth, currentYear]);
-
-    res.json({
-      totalIncome,
-      totalExpense,
-      currentBalance,
-      expenseByCat,
-      incomeByCat,
-      weeklyData,
-      transactionDays,
-      prevMonthTransactionDays,
-      nextMonthTransactionDays,
-      recentTransactions
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Lỗi server' });
-  }
-});
-
-// Lấy danh sách giao dịch
-app.get('/api/transactions', authenticateToken, async (req, res) => {
-  const userId = req.user.id;
-  try {
-    const [transactions] = await db.query(`
-      SELECT t.id, t.amount, t.date, t.description, c.name as category_name, c.type, c.color, c.id as category_id
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ?
-      ORDER BY t.date DESC, t.id DESC
-      LIMIT 100
-    `, [userId]);
-    res.json(transactions);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Lỗi server' });
-  }
-});
-
-// Thêm giao dịch mới
-app.post('/api/transactions', authenticateToken, async (req, res) => {
-  const userId = req.user.id;
-  const { category_id, amount, date, description } = req.body;
-  
-  if (!category_id || !amount || !date) {
-    return res.status(400).json({ message: 'Vui lòng nhập đủ thông tin bắt buộc' });
-  }
-
-  try {
-    const [result] = await db.query(
-      'INSERT INTO transactions (user_id, category_id, amount, date, description) VALUES (?, ?, ?, ?, ?)',
-      [userId, category_id, amount, date, description || '']
-    );
-    res.status(201).json({ message: 'Đã thêm giao dịch', transactionId: result.insertId });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Lỗi server' });
-  }
-});
-
-// Xóa giao dịch
-app.delete('/api/transactions/:id', authenticateToken, async (req, res) => {
-  const userId = req.user.id;
-  const txId = req.params.id;
-  try {
-    const [result] = await db.query(
-      'DELETE FROM transactions WHERE id = ? AND user_id = ?',
-      [txId, userId]
-    );
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: 'Giao dịch không tồn tại hoặc không có quyền xóa' });
+  const weeklyData = [
+    { name: 'Tuần 1', income: 0, expense: 0 },
+    { name: 'Tuần 2', income: 0, expense: 0 },
+    { name: 'Tuần 3', income: 0, expense: 0 },
+    { name: 'Tuần 4', income: 0, expense: 0 },
+  ];
+  weeklyRaw.forEach(row => {
+    const weekIndex = Math.min(Number(row.week) - 1, 3);
+    if (row.txType === 'income') {
+      weeklyData[weekIndex].income += Number(row.amount);
+    } else if (row.txType === 'expense') {
+      weeklyData[weekIndex].expense += Number(row.amount);
     }
-    res.json({ message: 'Đã xóa giao dịch' });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Lỗi server' });
-  }
-});
+  });
 
-// Lấy báo cáo xu hướng và top chi tiêu
-app.get('/api/reports/trends', authenticateToken, async (req, res) => {
+  // Lấy danh sách các ngày có giao dịch trong tháng
+  const [txDaysRaw] = await db.query(`
+    SELECT DISTINCT DAY(date) as day
+    FROM transactions
+    WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+  `, [userId, currentMonth, currentYear]);
+  const transactionDays = txDaysRaw.map(r => r.day);
+
+  // Lấy ngày có giao dịch ở tháng trước & tháng sau (để hiện chấm đỏ mờ ở các ô ngoài tháng trên lịch)
+  const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+  const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+  const [prevTxDaysRaw] = await db.query(`
+    SELECT DISTINCT DAY(date) as day
+    FROM transactions
+    WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+  `, [userId, prevMonth, prevYear]);
+  const prevMonthTransactionDays = prevTxDaysRaw.map(r => r.day);
+
+  const nextMonth = currentMonth === 12 ? 1 : currentMonth + 1;
+  const nextYear = currentMonth === 12 ? currentYear + 1 : currentYear;
+  const [nextTxDaysRaw] = await db.query(`
+    SELECT DISTINCT DAY(date) as day
+    FROM transactions
+    WHERE user_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+  `, [userId, nextMonth, nextYear]);
+  const nextMonthTransactionDays = nextTxDaysRaw.map(r => r.day);
+
+  // Lấy chi tiết các giao dịch trong tháng (bao gồm cả chuyển tiền nội bộ)
+  const [recentTransactions] = await db.query(`
+    SELECT t.id, t.amount, t.date, t.description, t.wallet_id, t.destination_wallet_id, t.transfer_fee,
+           COALESCE(c.name, 'Chuyển tiền nội bộ') as category_name,
+           COALESCE(t.type, c.type) as type,
+           COALESCE(c.color, '#8b5cf6') as color,
+           w.name as wallet_name,
+           dw.name as destination_wallet_name,
+           DAY(t.date) as event_day
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN wallets w ON t.wallet_id = w.id
+    LEFT JOIN wallets dw ON t.destination_wallet_id = dw.id
+    WHERE t.user_id = ? AND MONTH(t.date) = ? AND YEAR(t.date) = ?
+    ORDER BY t.date DESC, t.id DESC
+  `, [userId, currentMonth, currentYear]);
+
+  const [userPrefRows] = await db.query(
+    'SELECT monthly_budget_limit, savings_target_rate FROM users WHERE id = ?',
+    [userId]
+  );
+  const monthlyBudgetLimit = userPrefRows.length ? Number(userPrefRows[0].monthly_budget_limit ?? 10000000) : 10000000;
+  const savingsTargetRate = userPrefRows.length ? Number(userPrefRows[0].savings_target_rate ?? 20) : 20;
+
+  const [activeReminders] = await db.query(
+    'SELECT id, title, reminder_type, reminder_time, repeat_rule, note FROM user_reminders WHERE user_id = ? AND is_enabled = TRUE ORDER BY reminder_time ASC',
+    [userId]
+  );
+
+  res.json({
+    totalIncome,
+    totalExpense,
+    currentBalance,
+    monthlyBudgetLimit,
+    savingsTargetRate,
+    activeReminders,
+    walletSummary,
+    wallets,
+    budgetAlerts,
+    expenseByCat,
+    incomeByCat,
+    weeklyData,
+    transactionDays,
+    prevMonthTransactionDays,
+    nextMonthTransactionDays,
+    recentTransactions
+  });
+}));
+
+// Lấy danh sách giao dịch (kèm tên nguồn tiền & chuyển tiền nội bộ)
+app.get('/api/transactions', authenticateToken, asyncHandler(async (req, res) => {
   const userId = req.user.id;
-  try {
-    // Lấy toàn bộ dữ liệu từ trước đến nay cho biểu đồ
-    const [monthlyData] = await db.query(`
-      SELECT 
-        DATE_FORMAT(t.date, '%Y-%m') as monthString,
-        SUM(CASE WHEN c.type = 'income' THEN t.amount ELSE 0 END) as totalIncome,
-        SUM(CASE WHEN c.type = 'expense' THEN t.amount ELSE 0 END) as totalExpense
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? 
-      GROUP BY monthString
-      ORDER BY monthString ASC
-    `, [userId]);
+  const [transactions] = await db.query(`
+    SELECT t.id, t.amount, t.date, t.description, t.wallet_id, t.destination_wallet_id, t.transfer_fee,
+           COALESCE(c.name, 'Chuyển tiền nội bộ') as category_name,
+           COALESCE(t.type, c.type) as type,
+           COALESCE(c.color, '#8b5cf6') as color,
+           c.id as category_id,
+           w.name as wallet_name,
+           dw.name as destination_wallet_name
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN wallets w ON t.wallet_id = w.id
+    LEFT JOIN wallets dw ON t.destination_wallet_id = dw.id
+    WHERE t.user_id = ?
+    ORDER BY t.date DESC, t.id DESC
+    LIMIT 200
+  `, [userId]);
+  res.json(transactions);
+}));
 
-    const allTimeData = monthlyData.map(item => ({
-      name: `T${item.monthString.split('-')[1]}/${item.monthString.split('-')[0].slice(2)}`,
-      Thu: Number(item.totalIncome),
-      Chi: Number(item.totalExpense)
-    }));
+// Thêm giao dịch mới (cập nhật số dư ví bằng ACID Transaction)
+app.post('/api/transactions', authenticateToken, asyncHandler(async (req, res) => {
+  const result = await transactionService.createTransaction(req.user.id, req.body);
+  res.status(201).json({ message: 'Đã thêm giao dịch', ...result });
+}));
 
-    // Cắt 6 tháng gần nhất cho biểu đồ lưới Dòng tiền để không bị quá chật
-    const trendData = allTimeData.slice(-6);
+// Xóa giao dịch (hoàn tác số dư ví bằng ACID Transaction)
+app.delete('/api/transactions/:id', authenticateToken, asyncHandler(async (req, res) => {
+  await transactionService.deleteTransaction(req.user.id, req.params.id);
+  res.json({ message: 'Đã xóa giao dịch' });
+}));
 
-    // 2. Top 3 Hạng mục gây tốn kém nhất tháng hiện tại
-    const [topSpends] = await db.query(`
-      SELECT c.name, c.color, SUM(t.amount) as total
-      FROM transactions t
-      JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = ? 
-        AND c.type = 'expense'
-        AND MONTH(t.date) = MONTH(CURRENT_DATE()) 
-        AND YEAR(t.date) = YEAR(CURRENT_DATE())
-      GROUP BY c.id, c.name, c.color
-      ORDER BY total DESC
-      LIMIT 3
-    `, [userId]);
-
-    res.json({
-      trendData,
-      allTimeData,
-      topSpends
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Lỗi server khi fetch báo cáo' });
-  }
-});
-
-// Lấy danh mục
+// Lấy danh mục (mặc định hệ thống + danh mục riêng của user)
 app.get('/api/categories', authenticateToken, async (req, res) => {
   try {
-    const [categories] = await db.query('SELECT * FROM categories');
+    const [categories] = await db.query(
+      `SELECT id, user_id, name, type, color, (user_id IS NULL) as is_default
+       FROM categories
+       WHERE user_id IS NULL OR user_id = ?
+       ORDER BY (user_id IS NOT NULL) ASC, type ASC, id ASC`,
+      [req.user.id]
+    );
     res.json(categories);
   } catch (error) {
+    console.error(error);
     res.status(500).json({ message: 'Lỗi server' });
   }
 });
+
+app.use(errorHandler);
 
 async function startServer() {
   try {

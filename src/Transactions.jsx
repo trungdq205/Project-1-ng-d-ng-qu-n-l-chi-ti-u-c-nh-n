@@ -8,6 +8,8 @@ import {
   X,
   Mic,
   MicOff,
+  ScanLine,
+  Wallet,
   Sparkles,
   CheckCircle2,
   Banknote,
@@ -29,7 +31,9 @@ import {
 } from 'lucide-react';
 import { getExpenseColor } from './colors';
 import { getTranslation, formatCurrency } from './utils';
-import { parseVoiceTransaction, parseVoiceAudio } from './voiceParser';
+import { parseVoiceTransaction, parseVoiceAudio, scanReceiptImage } from './voiceParser';
+import MoneyInput from './MoneyInput';
+import { apiUrl } from './apiConfig';
 
 const getCategoryIcon = (name) => {
   const map = {
@@ -54,17 +58,24 @@ const getCategoryIcon = (name) => {
   return map[name] || Tag;
 };
 
-const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' }) => {
+const Transactions = ({ wallets = [], onTransactionAdded, language = 'vi', currency = 'VND' }) => {
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [localWallets, setLocalWallets] = useState(wallets);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  
+
   // States cho form thêm mới
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [walletId, setWalletId] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [description, setDescription] = useState('');
+
+  // States cho OCR Quét hóa đơn
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [ocrPreview, setOcrPreview] = useState(null);
+  const receiptInputRef = useRef(null);
 
   // States cho tìm kiếm & lọc khoảng ngày
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,8 +87,8 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   const [isListening, setIsListening] = useState(false);
   const [isParsingVoice, setIsParsingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [voiceText, setVoiceText] = useState('');
   const [voiceError, setVoiceError] = useState('');
+  const [walletNotFoundParsed, setWalletNotFoundParsed] = useState(null);
   const [autoSaveVoice, setAutoSaveVoice] = useState(true);
   const [voiceBanner, setVoiceBanner] = useState(null);
   const recognitionRef = useRef(null);
@@ -160,7 +171,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   const fetchTransactions = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/transactions', {
+      const res = await fetch(apiUrl('/transactions'), {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -175,7 +186,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   const fetchCategories = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/categories', {
+      const res = await fetch(apiUrl('/categories'), {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -189,22 +200,49 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   };
 
   useEffect(() => {
+    if (wallets && wallets.length > 0) {
+      setLocalWallets(wallets);
+      setWalletId((prev) => prev || String(wallets[0].id));
+    }
+  }, [wallets]);
+
+  const fetchWallets = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(apiUrl('/wallets'), {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.wallets?.length > 0) {
+          setLocalWallets(data.wallets);
+          setWalletId((prev) => prev || String(data.wallets[0].id));
+        }
+      }
+    } catch (error) {
+      console.error('Lỗi tải ví:', error);
+    }
+  };
+
+  useEffect(() => {
     fetchTransactions();
     fetchCategories();
+    fetchWallets();
   }, []);
 
   const handleDelete = async (id) => {
     if (!window.confirm(getTranslation('deleteConfirm'))) return;
-    
+
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/transactions/${id}`, {
+      const res = await fetch(apiUrl(`/transactions/${id}`), {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
-      
+
       if (res.ok) {
         fetchTransactions();
+        fetchWallets();
         if (onTransactionAdded) onTransactionAdded();
       }
     } catch (error) {
@@ -215,22 +253,23 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!amount || !categoryId || !date) return alert(getTranslation('alertFillAll'));
-    
+
     setIsLoading(true);
     try {
       const token = localStorage.getItem('token');
-      
+
       // Nếu tiền tệ là USD, người dùng nhập USD -> quy đổi sang VND để lưu trữ
       const finalAmount = currencySymbol === 'USD' ? Number(amount) * 26000 : Number(amount);
 
-      const res = await fetch('http://localhost:5000/api/transactions', {
+      const res = await fetch(apiUrl('/transactions'), {
         method: 'POST',
-        headers: { 
+        headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           category_id: categoryId,
+          wallet_id: walletId || undefined,
           amount: finalAmount,
           date,
           description
@@ -241,7 +280,9 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
         setIsModalOpen(false);
         setAmount('');
         setDescription('');
+        setOcrPreview(null);
         fetchTransactions();
+        fetchWallets();
         if (onTransactionAdded) onTransactionAdded(date); // Gọi callback để refresh Dashboard và nhảy tới tháng tương ứng
       } else {
         alert(getTranslation('alertAddFail'));
@@ -254,13 +295,27 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   };
 
   const saveOrPreviewParsed = async (parsed, fallbackText, shouldAutoSave) => {
+    // Nếu người dùng nhắc tới nguồn tiền chưa có trong danh sách -> Không tự động lưu bừa vào ví khác!
+    if (parsed?.wallet_not_found) {
+      setVoiceError(
+        parsed.reject_reason ||
+        (language === 'vi'
+          ? `Nguồn tiền "${parsed.mentioned_wallet_name}" không có trong danh sách nguồn tiền của bạn.`
+          : `Wallet "${parsed.mentioned_wallet_name}" was not found in your wallets.`)
+      );
+      setWalletNotFoundParsed(parsed.amount > 0 && parsed.category_id ? parsed : null);
+      return;
+    }
+
+    setWalletNotFoundParsed(null);
+
     // Chặn dữ liệu rác: nếu không phải giao dịch tài chính hợp lệ -> từ chối, không lưu & không mở form
     if (!parsed || !parsed.is_valid_transaction || !parsed.amount || parsed.amount <= 0 || !parsed.category_id) {
       setVoiceError(
         parsed?.reject_reason ||
-          (language === 'vi'
-            ? 'Không nhận diện được giao dịch thu/chi hợp lệ. Vui lòng nói rõ số tiền và nội dung chi tiêu/thu nhập.'
-            : 'No valid income/expense detected. Please state a clear amount and description.')
+        (language === 'vi'
+          ? 'Không nhận diện được giao dịch thu/chi hợp lệ. Vui lòng nói rõ số tiền và nội dung chi tiêu/thu nhập.'
+          : 'No valid income/expense detected. Please state a clear amount and description.')
       );
       return;
     }
@@ -270,7 +325,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
 
     if (shouldAutoSave && isHighConfidence) {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/transactions', {
+      const res = await fetch(apiUrl('/transactions'), {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -278,6 +333,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
         },
         body: JSON.stringify({
           category_id: parsed.category_id,
+          wallet_id: parsed.wallet_id || walletId || undefined,
           amount: parsed.amount,
           date: parsed.date,
           description: parsed.description
@@ -287,7 +343,6 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
       if (res.ok) {
         const data = await res.json();
         setIsVoiceModalOpen(false);
-        setVoiceText('');
         setVoiceBanner({
           id: data.transactionId,
           category_name: parsed.category_name,
@@ -297,6 +352,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
           description: parsed.description
         });
         fetchTransactions();
+        fetchWallets();
         if (onTransactionAdded) onTransactionAdded(parsed.date);
         return;
       }
@@ -304,6 +360,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
 
     // Mở form đã điền sẵn để người dùng kiểm tra và xác nhận
     setCategoryId(parsed.category_id);
+    if (parsed.wallet_id) setWalletId(String(parsed.wallet_id));
     const displayAmt = currencySymbol === 'USD' ? Math.round((parsed.amount / 26000) * 100) / 100 : parsed.amount;
     setAmount(String(displayAmt));
     if (parsed.date) setDate(parsed.date);
@@ -311,6 +368,70 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
 
     setIsVoiceModalOpen(false);
     setIsModalOpen(true);
+  };
+
+  const compressImageToBase64 = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+  const handleReceiptSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsScanningOcr(true);
+    try {
+      const { base64, mimeType } = await compressImageToBase64(file);
+      const ocr = await scanReceiptImage(base64, mimeType);
+      if (!ocr.is_valid_receipt || !ocr.amount || ocr.amount <= 0) {
+        alert(ocr.reject_reason || (language === 'vi' ? 'Không đọc được thông tin hóa đơn từ ảnh này.' : 'Could not parse receipt image.'));
+        return;
+      }
+
+      if (ocr.suggested_category_id) setCategoryId(ocr.suggested_category_id);
+      if (ocr.suggested_wallet_id) setWalletId(String(ocr.suggested_wallet_id));
+      const displayAmt = currencySymbol === 'USD' ? Math.round((ocr.amount / 26000) * 100) / 100 : ocr.amount;
+      setAmount(String(displayAmt));
+      if (ocr.date) setDate(ocr.date);
+      setDescription(ocr.description || ocr.merchant || '');
+      setOcrPreview({
+        merchant: ocr.merchant,
+        items: ocr.items || []
+      });
+      setIsModalOpen(true);
+    } catch (err) {
+      alert(err.message || (language === 'vi' ? 'Lỗi khi quét hóa đơn.' : 'Error scanning receipt.'));
+    } finally {
+      setIsScanningOcr(false);
+    }
   };
 
   const processVoiceText = async (rawText, shouldAutoSave = autoSaveRef.current) => {
@@ -379,8 +500,8 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
       const preferredMime = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
         : MediaRecorder.isTypeSupported('audio/mp4')
-        ? 'audio/mp4'
-        : '';
+          ? 'audio/mp4'
+          : '';
       const recorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
       const chunks = [];
 
@@ -442,7 +563,6 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
           });
 
           const parsed = await parseVoiceAudio(base64Audio, blob.type, categoriesRef.current);
-          if (parsed.transcript) setVoiceText(parsed.transcript);
           await saveOrPreviewParsed(parsed, parsed.transcript || '', autoSaveRef.current);
         } catch (err) {
           console.error('Lỗi phân tích audio:', err);
@@ -472,8 +592,8 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   };
 
   const startListening = () => {
-    // Ưu tiên ghi âm bằng MediaRecorder + Gemini Audio (chạy ổn định trên Brave, Edge, Chrome, Firefox)
-    if (import.meta.env.VITE_GEMINI_API_KEY && navigator.mediaDevices?.getUserMedia) {
+    // Ưu tiên ghi âm bằng MediaRecorder + Backend Gemini Audio Proxy (chạy ổn định trên Brave, Edge, Chrome, Firefox)
+    if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
       startMediaRecording();
       return;
     }
@@ -509,7 +629,6 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
         full += event.results[i][0].transcript;
       }
       capturedText = full.trim();
-      setVoiceText(capturedText);
     };
 
     recognition.onerror = (event) => {
@@ -553,8 +672,8 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   };
 
   const openVoiceModal = () => {
-    setVoiceText('');
     setVoiceError('');
+    setWalletNotFoundParsed(null);
     setRecordingSeconds(0);
     setIsVoiceModalOpen(true);
     setTimeout(() => startListening(), 150);
@@ -569,7 +688,7 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   const handleUndoVoiceTx = async (txId) => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/transactions/${txId}`, {
+      const res = await fetch(apiUrl(`/transactions/${txId}`), {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -584,10 +703,42 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
   };
 
   return (
-    <div className="transactions-container animate-fade-in-up" style={{ padding: '0 20px', paddingBottom: '40px' }}>
+    <div className="transactions-container animate-fade-in-up" style={{ paddingBottom: '40px', minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600 }}>{getTranslation('historyTitle')}</h2>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            ref={receiptInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={handleReceiptSelected}
+          />
+          <button
+            type="button"
+            disabled={isScanningOcr}
+            onClick={() => receiptInputRef.current?.click()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+              color: 'white',
+              border: 'none',
+              padding: '9px 13px',
+              borderRadius: '8px',
+              fontSize: '0.88rem',
+              fontWeight: 500,
+              cursor: isScanningOcr ? 'wait' : 'pointer',
+              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.28)'
+            }}
+          >
+            <ScanLine size={18} />
+            {isScanningOcr
+              ? (language === 'vi' ? 'Đang quét hóa đơn...' : 'Scanning...')
+              : (language === 'vi' ? 'Quét hóa đơn' : 'Scan Receipt')}
+          </button>
           <button
             type="button"
             onClick={openVoiceModal}
@@ -598,8 +749,9 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
               background: 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)',
               color: 'white',
               border: 'none',
-              padding: '10px 16px',
+              padding: '9px 13px',
               borderRadius: '8px',
+              fontSize: '0.88rem',
               fontWeight: 500,
               cursor: 'pointer',
               boxShadow: '0 4px 12px rgba(139, 92, 246, 0.3)'
@@ -607,9 +759,9 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
           >
             <Mic size={18} /> {language === 'vi' ? 'Ghi bằng giọng nói' : 'Voice Entry'}
           </button>
-          <button 
-            onClick={() => setIsModalOpen(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--accent-blue)', color: 'white', border: 'none', padding: '10px 16px', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
+          <button
+            onClick={() => { setOcrPreview(null); setIsModalOpen(true); }}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--accent-blue)', color: 'white', border: 'none', padding: '9px 13px', fontSize: '0.88rem', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
           >
             <Plus size={18} /> {getTranslation('addButton')}
           </button>
@@ -755,14 +907,14 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
 
       <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <table className="transactions-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr style={{ background: 'rgba(255,255,255,0.05)', borderBottom: '1px solid var(--border-color)' }}>
-                <th style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem' }}>{getTranslation('dateHeader')}</th>
-                <th style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem' }}>{getTranslation('categoryHeader')}</th>
-                <th style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem' }}>{getTranslation('detailsHeader')}</th>
-                <th style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem', textAlign: 'right' }}>{getTranslation('amountHeader')}</th>
-                <th style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem', textAlign: 'center' }}>{getTranslation('actionHeader')}</th>
+                <th style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem', whiteSpace: 'nowrap' }}>{getTranslation('dateHeader')}</th>
+                <th style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem' }}>{getTranslation('categoryHeader')}</th>
+                <th style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem' }}>{getTranslation('detailsHeader')}</th>
+                <th style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{getTranslation('amountHeader')}</th>
+                <th style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.9rem', textAlign: 'center', whiteSpace: 'nowrap' }}>{getTranslation('actionHeader')}</th>
               </tr>
             </thead>
             <tbody>
@@ -775,30 +927,40 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
               ) : (
                 filteredTransactions.map((t) => (
                   <tr key={t.id} style={{ borderBottom: '1px solid var(--border-color)', transition: 'background 0.2s' }} className="table-row-hover">
-                    <td style={{ padding: '15px 20px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.95rem' }}>
-                        <Calendar size={16} color="var(--text-secondary)" />
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
+                        <Calendar size={15} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
                         {new Date(t.date).toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-US')}
                       </div>
                     </td>
-                    <td style={{ padding: '15px 20px' }}>
+                    <td>
                       {(() => {
-                        const badgeColor = t.type === 'expense' ? getExpenseColor(t.category_name) : t.color;
+                        const badgeColor = t.type === 'transfer' ? '#8b5cf6' : (t.type === 'expense' ? getExpenseColor(t.category_name) : t.color);
                         return (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: `${badgeColor}20`, color: badgeColor, padding: '4px 10px', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 500 }}>
-                            <div style={{width: '8px', height: '8px', borderRadius: '50%', background: badgeColor}}></div>
-                            {t.category_name}
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: `${badgeColor}20`, color: badgeColor, padding: '4px 10px', borderRadius: '20px', fontSize: '0.82rem', fontWeight: 500 }}>
+                              <div style={{width: '8px', height: '8px', borderRadius: '50%', background: badgeColor, flexShrink: 0}}></div>
+                              {t.category_name}
+                            </div>
+                            {t.wallet_name && (
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-light)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                <Wallet size={11} />
+                                {t.type === 'transfer' && t.destination_wallet_name
+                                  ? `${t.wallet_name} → ${t.destination_wallet_name}`
+                                  : t.wallet_name}
+                              </span>
+                            )}
                           </div>
                         );
                       })()}
                     </td>
-                    <td style={{ padding: '15px 20px', color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-                       {t.description || '-'}
+                    <td style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', minWidth: '120px' }}>
+                      {t.description || '-'}
                     </td>
-                    <td style={{ padding: '15px 20px', textAlign: 'right', fontWeight: 600, color: t.type === 'income' ? '#10b981' : '#f43f5e' }}>
-                      {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
+                    <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap', color: t.type === 'transfer' ? '#8b5cf6' : (t.type === 'income' ? '#10b981' : '#f43f5e') }}>
+                      {t.type === 'transfer' ? '' : (t.type === 'income' ? '+' : '-')}{formatCurrency(t.amount)}
                     </td>
-                    <td style={{ padding: '15px 20px', textAlign: 'center' }}>
+                    <td style={{ textAlign: 'center' }}>
                       <button onClick={() => handleDelete(t.id)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#ef4444', padding: '5px', borderRadius: '4px' }} className="btn-hover-bg">
                         <Trash2 size={18} />
                       </button>
@@ -816,11 +978,24 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
           <div className="glass-card" style={{ width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', padding: '28px', background: 'var(--secondary-bg)', animation: 'scaleUp 0.3s ease' }}>
             <h3 style={{ marginTop: 0, marginBottom: '18px', fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-dark)' }}>{getTranslation('addTransaction')}</h3>
+            {ocrPreview && (
+              <div style={{ padding: '10px 14px', borderRadius: '12px', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', marginBottom: '14px', fontSize: '0.84rem', color: 'var(--text-dark)' }}>
+                <div style={{ fontWeight: 700, color: '#10b981', marginBottom: '4px' }}>
+                  {language === 'vi' ? 'Đã trích xuất từ ảnh hóa đơn (OCR)' : 'Extracted from Receipt (OCR)'}
+                </div>
+                {ocrPreview.merchant && <div>{language === 'vi' ? 'Đơn vị:' : 'Merchant:'} <strong>{ocrPreview.merchant}</strong></div>}
+                {ocrPreview.items?.length > 0 && (
+                  <div style={{ color: 'var(--text-light)', marginTop: '2px' }}>
+                    {language === 'vi' ? 'Mặt hàng:' : 'Items:'} {ocrPreview.items.join(', ')}
+                  </div>
+                )}
+              </div>
+            )}
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              
+
               <div>
                 <label style={{ display: 'block', marginBottom: '10px', fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{getTranslation('category')}</label>
-                
+
                 {/* Phần 1: Thu nhập */}
                 <div style={{ marginBottom: '14px' }}>
                   <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#10b981', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -942,25 +1117,43 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
                 </div>
               </div>
 
+              {localWallets.length > 0 && (
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    {language === 'vi' ? 'Nguồn tiền (Ví / Tài khoản)' : 'Wallet / Account'}
+                  </label>
+                  <select
+                    value={walletId}
+                    onChange={(e) => setWalletId(e.target.value)}
+                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-primary)', color: 'var(--text-primary)', outline: 'none' }}
+                  >
+                    {localWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({formatCurrency(w.balance, currency, language)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
                   {getTranslation('amountLabel')} ({currencySymbol === 'USD' ? 'USD' : 'VNĐ'})
                 </label>
-                <input 
-                  type="number" 
+                <MoneyInput
                   required
-                  min="0"
+                  allowDecimal={currencySymbol === 'USD'}
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder={currencySymbol === 'USD' ? 'e.g. 50' : 'e.g. 50000'}
+                  onChange={setAmount}
+                  placeholder={currencySymbol === 'USD' ? 'VD: 50' : 'VD: 1 500 000'}
                   style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-primary)', color: 'var(--text-primary)', outline: 'none' }}
                 />
               </div>
 
               <div>
                 <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{getTranslation('date')}</label>
-                <input 
-                  type="date" 
+                <input
+                  type="date"
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
@@ -972,8 +1165,8 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
                 <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{getTranslation('description')}</label>
                 <div style={{ position: 'relative' }}>
                   <FileText size={16} color="var(--text-secondary)" style={{ position: 'absolute', left: '10px', top: '12px' }} />
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={getTranslation('notePlaceholder')}
@@ -983,15 +1176,15 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setIsModalOpen(false)}
                   style={{ flex: 1, padding: '10px', borderRadius: '8px', background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}
                 >
                   {getTranslation('cancelBtn')}
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={isLoading}
                   style={{ flex: 1, padding: '10px', borderRadius: '8px', background: 'var(--accent-blue)', color: 'white', border: 'none', fontWeight: 500, cursor: isLoading ? 'not-allowed' : 'pointer' }}
                 >
@@ -1050,69 +1243,17 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
                 {isParsingVoice
                   ? (language === 'vi' ? 'Đang nghe, phân tích & lưu giao dịch...' : 'Processing & saving...')
                   : isListening
-                  ? (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording'
+                    ? (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording'
                       ? (language === 'vi'
-                          ? `Đang thu âm (00:${String(recordingSeconds).padStart(2, '0')}) — Bấm nút Micro để dừng & xử lý`
-                          : `Recording (00:${String(recordingSeconds).padStart(2, '0')}) — Tap Mic to stop`)
+                        ? `Đang thu âm (00:${String(recordingSeconds).padStart(2, '0')}) — Bấm nút Micro để dừng & xử lý`
+                        : `Recording (00:${String(recordingSeconds).padStart(2, '0')}) — Tap Mic to stop`)
                       : (language === 'vi' ? 'Đang lắng nghe... (Nói xong hệ thống sẽ tự xử lý)' : 'Listening...'))
-                  : (language === 'vi' ? 'Bấm vào Micro để nói (hoặc nhập câu bên dưới)' : 'Tap Mic to speak (or type below)')}
-              </div>
-            </div>
-
-            {/* Ô hiển thị / chỉnh sửa nội dung đã nói */}
-            <div style={{ marginBottom: '12px' }}>
-              <textarea
-                rows={3}
-                value={voiceText}
-                onChange={(e) => setVoiceText(e.target.value)}
-                placeholder={language === 'vi' ? 'VD: Hôm nay tôi tiêu hết 300k cho ăn uống với bạn bè' : 'e.g. Spent 20 dollars for dinner with friends today'}
-                style={{
-                  width: '100%',
-                  padding: '12px 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--input-border)',
-                  background: 'var(--input-bg)',
-                  color: 'var(--text-dark)',
-                  fontSize: '0.95rem',
-                  resize: 'vertical',
-                  outline: 'none'
-                }}
-              />
-            </div>
-
-            {/* Gợi ý mẫu câu bấm thử nhanh */}
-            <div style={{ marginBottom: '14px' }}>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-light)', marginBottom: '6px' }}>
-                {language === 'vi' ? 'Câu mẫu (bấm để thử nhanh):' : 'Sample phrases:'}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {[
-                  'Hôm nay tôi tiêu hết 300k cho ăn uống với bạn bè',
-                  'Hôm qua đổ xăng hết 70 nghìn',
-                  'Sáng nay nhận lương 25 triệu'
-                ].map((sample, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setVoiceText(sample)}
-                    style={{
-                      fontSize: '0.76rem',
-                      padding: '5px 10px',
-                      borderRadius: '99px',
-                      border: '1px solid var(--input-border)',
-                      background: 'var(--input-bg)',
-                      color: 'var(--text-dark)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    "{sample}"
-                  </button>
-                ))}
+                    : (language === 'vi' ? 'Bấm vào Micro để nói' : 'Tap Mic to speak')}
               </div>
             </div>
 
             {/* Tùy chọn Tự động lưu */}
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', color: 'var(--text-dark)', marginBottom: '14px', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '0.88rem', color: 'var(--text-dark)', marginBottom: '16px', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={autoSaveVoice}
@@ -1126,39 +1267,40 @@ const Transactions = ({ onTransactionAdded, language = 'vi', currency = 'VND' })
             </label>
 
             {voiceError && (
-              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'rgba(244,63,94,0.1)', color: '#f43f5e', fontSize: '0.85rem', marginBottom: '14px' }}>
+              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'rgba(244,63,94,0.1)', color: '#f43f5e', fontSize: '0.85rem', marginBottom: '14px', textAlign: 'center' }}>
                 {voiceError}
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={closeVoiceModal}
-                style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'transparent', color: 'var(--text-dark)', cursor: 'pointer' }}
+                style={{ padding: '10px 24px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'transparent', color: 'var(--text-dark)', fontWeight: 500, cursor: 'pointer' }}
               >
                 {getTranslation('cancelBtn')}
               </button>
-              <button
-                type="button"
-                disabled={isParsingVoice || !voiceText.trim()}
-                onClick={() => processVoiceText(voiceText, autoSaveVoice)}
-                style={{
-                  padding: '10px 20px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: isParsingVoice || !voiceText.trim() ? '#94a3b8' : 'var(--accent-blue)',
-                  color: 'white',
-                  fontWeight: 600,
-                  cursor: isParsingVoice || !voiceText.trim() ? 'not-allowed' : 'pointer'
-                }}
-              >
-                {isParsingVoice
-                  ? (language === 'vi' ? 'Đang xử lý...' : 'Processing...')
-                  : autoSaveVoice
-                  ? (language === 'vi' ? 'Phân tích & Tự động thêm' : 'Parse & Auto-Add')
-                  : (language === 'vi' ? 'Phân tích & Xem trước' : 'Parse & Preview')}
-              </button>
+              {walletNotFoundParsed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryId(walletNotFoundParsed.category_id);
+                    const displayAmt = currencySymbol === 'USD'
+                      ? Math.round((walletNotFoundParsed.amount / 26000) * 100) / 100
+                      : walletNotFoundParsed.amount;
+                    setAmount(String(displayAmt));
+                    if (walletNotFoundParsed.date) setDate(walletNotFoundParsed.date);
+                    setDescription(walletNotFoundParsed.description || walletNotFoundParsed.transcript || '');
+                    setWalletNotFoundParsed(null);
+                    setVoiceError('');
+                    setIsVoiceModalOpen(false);
+                    setIsModalOpen(true);
+                  }}
+                  style={{ padding: '10px 18px', borderRadius: '10px', border: 'none', background: 'var(--accent-blue)', color: 'white', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {language === 'vi' ? 'Chọn nguồn tiền khác' : 'Choose Another Wallet'}
+                </button>
+              )}
             </div>
           </div>
         </div>

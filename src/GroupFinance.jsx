@@ -12,8 +12,10 @@ import {
   X
 } from 'lucide-react';
 import { formatCurrency } from './utils';
+import MoneyInput from './MoneyInput';
+import { apiUrl } from './apiConfig';
 
-const API_BASE = 'http://localhost:5000/api/groups';
+const API_BASE = apiUrl('/groups');
 
 const GroupFinance = ({ language = 'vi', currency = 'VND' }) => {
   const [groups, setGroups] = useState([]);
@@ -435,7 +437,7 @@ const GroupFinance = ({ language = 'vi', currency = 'VND' }) => {
           </div>
 
           {/* Grid 2 cột: Bảng cân đối & Gợi ý thanh toán công nợ */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '24px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 310px), 1fr))', gap: '24px' }}>
             {/* Cân đối thành viên */}
             <div className="glass-card" style={{ padding: '24px' }}>
               <h3 style={{ fontSize: '1.08rem', fontWeight: 700, marginBottom: '16px', color: 'var(--text-dark)' }}>
@@ -757,9 +759,12 @@ const GroupFinance = ({ language = 'vi', currency = 'VND' }) => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
                   <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.9rem', fontWeight: 600 }}>Số tiền ({currency}) *</label>
-                  <input
-                    type="number" min="1" step="any" required value={amount} onChange={(e) => setAmount(e.target.value)}
-                    placeholder="VD: 300000"
+                  <MoneyInput
+                    required
+                    allowDecimal={currency === 'USD'}
+                    value={amount}
+                    onChange={setAmount}
+                    placeholder="VD: 1 500 000"
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--text-dark)' }}
                   />
                 </div>
@@ -825,12 +830,11 @@ const GroupFinance = ({ language = 'vi', currency = 'VND' }) => {
                             <span>{m.name}</span>
                           </label>
                           {splitType === 'custom' && checked && (
-                            <input
-                              type="number"
-                              min="0"
+                            <MoneyInput
+                              allowDecimal={currency === 'USD'}
                               placeholder="Số tiền"
                               value={customSplits[m.id] || ''}
-                              onChange={(e) => setCustomSplits((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                              onChange={(val) => setCustomSplits((prev) => ({ ...prev, [m.id]: val }))}
                               style={{ width: '130px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--input-border)', background: 'var(--secondary-bg)', color: 'var(--text-dark)' }}
                             />
                           )}

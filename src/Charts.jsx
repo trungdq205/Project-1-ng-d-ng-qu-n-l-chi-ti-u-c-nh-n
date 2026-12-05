@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   PieChart, Pie, Cell, 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  LineChart, Line, Legend, LabelList
+  Legend, LabelList
 } from 'recharts';
 
 import { getExpenseColor } from './colors';
@@ -332,65 +332,4 @@ export const IncomeAllocationChart = ({ incomeData }) => {
   );
 };
 
-export const TrendLineChart = () => {
-  const currency = localStorage.getItem('currency') || 'VND';
-  const language = localStorage.getItem('language') || 'vi';
-
-  // Tạo dữ liệu mock phù hợp với tiền tệ đang chọn
-  const lineData = React.useMemo(() => {
-    const data = [];
-    const scale = currency === 'USD' ? 1 : 26000;
-    let balance = 500 * scale;
-    let savings = 600 * scale;
-    const days = [1, 3, 5, 7, 9, 10, 12, 13, 14, 15, 17, 19, 21];
-    
-    for (let i = 0; i < days.length; i++) {
-      balance += (Math.abs(Math.sin(i + 1)) * 800 + 200) * scale;
-      savings += (Math.abs(Math.cos(i + 2)) * 600 + 100) * scale;
-      if (i === 7) balance -= 1000 * scale;
-
-      data.push({
-        day: days[i].toString(),
-        Balance: Math.round(balance),
-        Savings: Math.round(savings)
-      });
-    }
-    return data;
-  }, [currency]);
-
-  return (
-      <div className="glass-card" style={{ minHeight: '320px', paddingRight: '24px' }}>
-        <div className="chart-title">{getTranslation('balanceSavingsTrend')}</div>
-        <div className="chart-content" style={{ height: '320px', marginTop: '20px' }}>
-           <ResponsiveContainer width="100%" height="100%">
-             <LineChart
-               data={lineData}
-               margin={{ top: 5, right: 20, left: 0, bottom: 5 }}
-             >
-               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-               <XAxis dataKey="day" tick={{fontSize: '0.85rem', fill: '#64748b'}} axisLine={false} tickLine={false} dy={10} />
-               <YAxis tick={{fontSize: '0.85rem', fill: '#64748b'}} axisLine={false} tickLine={false} width={70} tickFormatter={(tick) => formatCurrencyCompact(tick)} />
-               <Tooltip 
-                  contentStyle={{background: 'rgba(255, 255, 255, 0.95)', border: 'none', borderRadius: '12px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1)'}} 
-                  formatter={(value) => formatCurrency(value)} 
-               />
-               <Legend iconType="circle" iconSize={8} wrapperStyle={{fontSize: "0.9rem", color: "#64748b", paddingBottom: "10px"}} verticalAlign="top" height={40} />
-               
-               <defs>
-                 <filter id="shadowBalance" height="200%">
-                   <feDropShadow dx="0" dy="8" stdDeviation="5" floodColor="#3b82f6" floodOpacity="0.2"/>
-                 </filter>
-                 <filter id="shadowSavings" height="200%">
-                   <feDropShadow dx="0" dy="8" stdDeviation="5" floodColor="#10b981" floodOpacity="0.2"/>
-                 </filter>
-               </defs>
-
-               <Line type="monotone" dataKey="Balance" name={language === 'vi' ? 'Số dư' : 'Balance'} stroke="#3b82f6" strokeWidth={3} dot={false} activeDot={{ r: 6, strokeWidth: 0, fill: '#3b82f6' }} filter="url(#shadowBalance)" />
-               <Line type="monotone" dataKey="Savings" name={language === 'vi' ? 'Tiết kiệm' : 'Savings'} stroke="#10b981" strokeWidth={3} dot={false} activeDot={{ r: 6, strokeWidth: 0, fill: '#10b981' }} filter="url(#shadowSavings)" />
-             </LineChart>
-           </ResponsiveContainer>
-        </div>
-      </div>
-  );
-};
 

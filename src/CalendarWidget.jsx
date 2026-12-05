@@ -214,18 +214,27 @@ const CalendarWidget = ({
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {txForDay.map(t => {
-                    const dotColor = t.type === 'expense' ? getExpenseColor(t.category_name) : t.color;
+                    const isTransfer = t.type === 'transfer';
+                    const isIncome = t.type === 'income';
+                    const dotColor = t.type === 'expense' ? getExpenseColor(t.category_name) : (t.color || (isTransfer ? '#8b5cf6' : '#10b981'));
+                    const amountColor = isIncome ? '#10b981' : (isTransfer ? '#8b5cf6' : '#f43f5e');
+                    const amountPrefix = isIncome ? '+' : (isTransfer ? '⇄ ' : '-');
+                    const titleText = isTransfer
+                      ? (t.wallet_name && t.destination_wallet_name
+                          ? `${t.wallet_name} → ${t.destination_wallet_name}`
+                          : getTranslation('internalTransfer', language))
+                      : t.category_name;
                     return (
                   <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px', background: 'var(--input-bg)', borderRadius: '12px', border: '1px solid var(--input-border)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: dotColor }}></div>
                       <div>
-                        <div style={{ fontWeight: 500, fontSize: '0.95rem', color: 'var(--text-dark)' }}>{t.category_name}</div>
+                        <div style={{ fontWeight: 500, fontSize: '0.95rem', color: 'var(--text-dark)' }}>{titleText}</div>
                         {t.description && <div style={{ fontSize: '0.8rem', color: 'var(--text-light)', marginTop: '2px' }}>{t.description}</div>}
                       </div>
                     </div>
-                    <div style={{ fontWeight: 600, fontSize: '0.95rem', color: t.type === 'income' ? '#10b981' : '#f43f5e' }}>
-                      {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount, currency, language)}
+                    <div style={{ fontWeight: 600, fontSize: '0.95rem', color: amountColor }}>
+                      {amountPrefix}{formatCurrency(t.amount, currency, language)}
                     </div>
                   </div>
                     );

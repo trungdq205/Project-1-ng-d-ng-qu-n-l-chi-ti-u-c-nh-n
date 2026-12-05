@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { apiUrl } from './apiConfig';
 
 const getTodayLocalYMD = () => {
   const d = new Date();
@@ -186,19 +186,8 @@ export function parseTransactionFallback(transcript, categories = []) {
   };
 }
 
-const buildGuardrailPrompt = (todayYmd, categoryListText) => `Hôm nay là ngày ${todayYmd} (định dạng YYYY-MM-DD).
-
-Danh sách danh mục hợp lệ trong hệ thống:
-${categoryListText}
-
-QUY TẮC CHỐNG DỮ LIỆU RÁC (BẮT BUỘC):
-1. Nếu đoạn âm thanh/văn bản im lặng, chỉ có tạp âm, không nghe rõ, là câu chào hỏi, nói chuyện phiếm, thử micro ("alo 1 2 3"), hoặc KHÔNG mô tả rõ ràng một khoản thu nhập hay chi tiêu tài chính thực tế kèm số tiền cụ thể:
-   -> BẮT BUỘC đặt "is_valid_transaction": false, "amount": 0, "confidence": 0, và ghi rõ "reject_reason" bằng tiếng Việt.
-   -> TUYỆT ĐỐI KHÔNG tự bịa số tiền hoặc ép thành giao dịch.
-2. Chỉ đặt "is_valid_transaction": true khi người dùng nói rõ hành động thu/chi/mua/trả/nhận tiền kèm số tiền hợp lệ > 0.`;
-
 /**
- * Phân tích câu nói thu/chi dạng văn bản bằng Gemini AI (kèm fallback nội bộ).
+ * Phân tích câu nói thu/chi dạng văn bản qua Backend AI Proxy (kèm fallback nội bộ).
  */
 export async function parseVoiceTransaction(transcript, categories = []) {
   const trimmed = (transcript || '').trim();
@@ -210,207 +199,65 @@ export async function parseVoiceTransaction(transcript, categories = []) {
     };
   }
 
-  const todayYmd = getTodayLocalYMD();
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-
-  if (!apiKey || !categories.length) {
-    return parseTransactionFallback(trimmed, categories);
-  }
-
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const categoryListText = categories
-      .map((c) => `- id: ${c.id} | tên: "${c.name}" | loại: ${c.type}`)
-      .join('\n');
+    const token = localStorage.getItem('token');
+    const res = await fetch(apiUrl('/ai/parse-voice'), {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ transcript: trimmed })
+    });
 
-    const prompt = `Bạn là bộ trích xuất dữ liệu giao dịch tài chính từ câu nói tiếng Việt.
-${buildGuardrailPrompt(todayYmd, categoryListText)}
-
-Câu nói của người dùng: "${trimmed}"
-
-Trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo cấu trúc:
-{
-  "is_valid_transaction": <true hoặc false>,
-  "reject_reason": "<lý do từ chối nếu is_valid_transaction=false, để rỗng nếu hợp lệ>",
-  "confidence": <số từ 0.0 đến 1.0 thể hiện độ chắc chắn>,
-  "category_id": <số id danh mục phù hợp nhất hoặc null>,
-  "amount": <số tiền tính bằng VNĐ dưới dạng số nguyên, ví dụ 300k -> 300000; bằng 0 nếu không hợp lệ>,
-  "date": "<ngày giao dịch YYYY-MM-DD>",
-  "description": "<mô tả ngắn gọn, tự nhiên cho giao dịch>"
-}`;
-
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          temperature: 0.1,
-          responseMimeType: 'application/json'
-        }
-      });
-    } catch {
-      response = await ai.models.generateContent({
-        model: 'gemini-flash-latest',
-        contents: prompt,
-        config: {
-          temperature: 0.1,
-          responseMimeType: 'application/json'
-        }
-      });
+    if (res.ok) {
+      return await res.json();
     }
-
-    const rawText = (response?.text || '').replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(rawText);
-
-    if (parsed.is_valid_transaction === false || !parsed.amount || Number(parsed.amount) <= 0) {
-      return {
-        is_valid_transaction: false,
-        reject_reason:
-          parsed.reject_reason ||
-          'Câu nói không chứa thông tin thu/chi hợp lệ. Vui lòng nói rõ số tiền và nội dung giao dịch.',
-        confidence: Number(parsed.confidence || 0),
-        amount: 0,
-        description: trimmed,
-        source: 'gemini'
-      };
-    }
-
-    const { category: fallbackCat } = matchCategoryFallback(trimmed, categories);
-    const matchedCat =
-      categories.find((c) => Number(c.id) === Number(parsed.category_id)) || fallbackCat;
-
-    const amountNum = Math.round(Number(parsed.amount));
-    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
-      ? parsed.date
-      : extractVietnameseDate(trimmed, todayYmd);
-
-    return {
-      is_valid_transaction: Boolean(matchedCat && amountNum > 0),
-      reject_reason: '',
-      confidence: Number(parsed.confidence ?? 0.9),
-      category_id: matchedCat ? matchedCat.id : '',
-      category_name: matchedCat ? matchedCat.name : '',
-      type: matchedCat ? matchedCat.type : 'expense',
-      amount: amountNum,
-      date: validDate,
-      description: (parsed.description || trimmed).trim(),
-      source: 'gemini'
-    };
+    throw new Error('Backend AI Proxy không khả dụng');
   } catch (err) {
-    console.warn('Gemini voice parse fallback sang bộ phân tích nội bộ:', err);
+    console.warn('Chuyển sang bộ phân tích nội bộ:', err);
     return parseTransactionFallback(trimmed, categories);
   }
 }
 
 /**
- * Phân tích trực tiếp file ghi âm giọng nói bằng Gemini Multimodal Audio
- * kèm kiểm tra chống im lặng / nói linh tinh.
+ * Phân tích trực tiếp file ghi âm giọng nói qua Backend AI Proxy (Gemini Multimodal Audio).
  */
-export async function parseVoiceAudio(audioBase64, mimeType, categories = []) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Chưa cấu hình VITE_GEMINI_API_KEY trong file .env để xử lý âm thanh.');
+export async function parseVoiceAudio(audioBase64, mimeType) {
+  const token = localStorage.getItem('token');
+  const res = await fetch(apiUrl('/ai/parse-voice'), {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ audioBase64, mimeType })
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.message || 'Lỗi phân tích ghi âm qua Backend AI');
   }
+  return data;
+}
 
-  const todayYmd = getTodayLocalYMD();
-  const cleanMimeType = (mimeType || 'audio/webm').split(';')[0];
-  const ai = new GoogleGenAI({ apiKey });
+/**
+ * Quét ảnh hóa đơn thông minh (OCR Receipt) qua Backend AI Proxy.
+ */
+export async function scanReceiptImage(imageBase64, mimeType) {
+  const token = localStorage.getItem('token');
+  const res = await fetch(apiUrl('/ai/ocr-receipt'), {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ imageBase64, mimeType })
+  });
 
-  const categoryListText = categories
-    .map((c) => `- id: ${c.id} | tên: "${c.name}" | loại: ${c.type}`)
-    .join('\n');
-
-  const prompt = `Hãy nghe kỹ đoạn ghi âm tiếng Việt của người dùng.
-${buildGuardrailPrompt(todayYmd, categoryListText)}
-
-Trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo mẫu:
-{
-  "transcript": "<nội dung thực sự nghe được trong ghi âm; để rỗng nếu im lặng/chỉ có tạp âm>",
-  "is_valid_transaction": <true hoặc false>,
-  "reject_reason": "<lý do từ chối nếu không nghe rõ hoặc không phải giao dịch tài chính>",
-  "confidence": <số từ 0.0 đến 1.0>,
-  "category_id": <số id danh mục phù hợp nhất hoặc null>,
-  "amount": <số tiền tính bằng VNĐ dưới dạng số nguyên; bằng 0 nếu không hợp lệ>,
-  "date": "<ngày giao dịch YYYY-MM-DD>",
-  "description": "<mô tả ngắn gọn cho giao dịch>"
-}`;
-
-  const contents = [
-    {
-      role: 'user',
-      parts: [
-        { inlineData: { mimeType: cleanMimeType, data: audioBase64 } },
-        { text: prompt }
-      ]
-    }
-  ];
-
-  let response;
-  try {
-    response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents,
-      config: {
-        temperature: 0.1,
-        responseMimeType: 'application/json'
-      }
-    });
-  } catch {
-    response = await ai.models.generateContent({
-      model: 'gemini-flash-latest',
-      contents,
-      config: {
-        temperature: 0.1,
-        responseMimeType: 'application/json'
-      }
-    });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.message || 'Không thể quét hóa đơn');
   }
-
-  const rawText = (response?.text || '').replace(/```json|```/g, '').trim();
-  const parsed = JSON.parse(rawText);
-  const transcript = (parsed.transcript || '').trim();
-
-  if (
-    !transcript ||
-    parsed.is_valid_transaction === false ||
-    !parsed.amount ||
-    Number(parsed.amount) <= 0
-  ) {
-    return {
-      transcript,
-      is_valid_transaction: false,
-      reject_reason:
-        parsed.reject_reason ||
-        (transcript
-          ? `Nội dung "${transcript}" không phải là giao dịch thu/chi hợp lệ.`
-          : 'Không nghe rõ giọng nói hoặc đoạn thu âm chỉ có tạp âm.'),
-      confidence: Number(parsed.confidence || 0),
-      amount: 0,
-      source: 'gemini-audio'
-    };
-  }
-
-  const { category: fallbackCat } = matchCategoryFallback(transcript, categories);
-  const matchedCat =
-    categories.find((c) => Number(c.id) === Number(parsed.category_id)) || fallbackCat;
-
-  const amountNum = Math.round(Number(parsed.amount));
-  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
-    ? parsed.date
-    : extractVietnameseDate(transcript, todayYmd);
-
-  return {
-    transcript,
-    is_valid_transaction: Boolean(matchedCat && amountNum > 0),
-    reject_reason: '',
-    confidence: Number(parsed.confidence ?? 0.9),
-    category_id: matchedCat ? matchedCat.id : '',
-    category_name: matchedCat ? matchedCat.name : '',
-    type: matchedCat ? matchedCat.type : 'expense',
-    amount: amountNum,
-    date: validDate,
-    description: (parsed.description || transcript).trim(),
-    source: 'gemini-audio'
-  };
+  return data;
 }

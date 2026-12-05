@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bot, Send, X, MessageSquareText, Maximize2, Minimize2 } from 'lucide-react';
-import { GoogleGenAI } from '@google/genai';
+import { apiUrl } from './apiConfig';
 
 const DEFAULT_SIZE = { width: 380, height: 500 };
 const EXPANDED_SIZE = { width: 600, height: 680 };
@@ -18,7 +18,7 @@ const clampSize = (width, height) => {
   };
 };
 
-const FinBot = ({ dashboardData }) => {
+const FinBot = ({ selectedMonth }) => {
   const [isOpen, setIsOpen] = useState(true);
   const [size, setSize] = useState(() => {
     try {
@@ -102,80 +102,35 @@ const FinBot = ({ dashboardData }) => {
     if (!inputValue.trim()) return;
 
     const userMessage = inputValue.trim();
-    setMessages(prev => [...prev, { role: 'user', text: userMessage }]);
+    const nextHistory = [...messages, { role: 'user', text: userMessage }];
+    setMessages(nextHistory);
     setInputValue('');
     setIsLoading(true);
 
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (!apiKey) {
-        throw new Error("Chưa cấu hình VITE_GEMINI_API_KEY trong file .env");
+      const token = localStorage.getItem('token');
+      const [yearStr, monthStr] = (selectedMonth || '').split('-');
+      const res = await fetch(apiUrl('/ai/chat'), {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messages: nextHistory,
+          month: monthStr ? parseInt(monthStr, 10) : undefined,
+          year: yearStr ? parseInt(yearStr, 10) : undefined
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Lỗi kết nối FinBot Backend Proxy');
       }
 
-      const ai = new GoogleGenAI({ apiKey: apiKey });
-      
-      const formatCurrency = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + ' VNĐ';
-      const savingsRate = dashboardData?.totalIncome > 0 ? Math.round(((dashboardData.totalIncome - dashboardData.totalExpense) / dashboardData.totalIncome) * 100) : 0;
-      
-      const expenseBreakdown = dashboardData?.expenseByCat 
-        ? dashboardData.expenseByCat.map(cat => `- ${cat.name}: ${formatCurrency(cat.amount)}`).join('\n') 
-        : 'Chưa có phân bổ chi tiêu.';
-
-      const systemInstruction = `Bạn là FinBot, một trợ lý tài chính cá nhân thân thiện và chuyên nghiệp trên ứng dụng FinApp.
-Dữ liệu sinh hoạt của người dùng trong tháng này (Lấy từ Database thật):
-- Tổng Thu: ${formatCurrency(dashboardData?.totalIncome)}
-- Tổng Chi: ${formatCurrency(dashboardData?.totalExpense)}
-- Số dư hiện tại: ${formatCurrency(dashboardData?.currentBalance)}
-- Tỷ lệ tiết kiệm: ${savingsRate}%
-- Phân bổ chi phí:
-${expenseBreakdown}
-
-Nhiệm vụ của bạn là đưa ra những lời khuyên ngắn gọn, thân thiện, và dễ hiểu về tài chính dựa trên dữ liệu trên. Kết thúc câu bằng một lời động viên vui vẻ. Sử dụng markdown để in đậm (**) các con số nếu cần.`;
-
-      const formattedHistory = messages.map(msg => ({
-        role: msg.role === 'model' ? 'model' : 'user',
-        parts: [{ text: msg.text }]
-      }));
-      formattedHistory.push({ role: 'user', parts: [{ text: userMessage }] });
-
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: formattedHistory,
-          config: {
-            systemInstruction: systemInstruction,
-            temperature: 0.7,
-          }
-        });
-      } catch (err) {
-        console.warn("Lỗi khi dùng gemini-2.5-flash, thử chuyển sang gemini-flash-latest...", err);
-        try {
-          response = await ai.models.generateContent({
-            model: 'gemini-flash-latest',
-            contents: formattedHistory,
-            config: {
-              systemInstruction: systemInstruction,
-              temperature: 0.7,
-            }
-          });
-        } catch (err2) {
-          console.warn("Lỗi khi dùng gemini-flash-latest, thử chuyển sang gemini-flash-lite-latest...", err2);
-          response = await ai.models.generateContent({
-            model: 'gemini-flash-lite-latest',
-            contents: formattedHistory,
-            config: {
-              systemInstruction: systemInstruction,
-              temperature: 0.7,
-            }
-          });
-        }
+      if (data?.reply) {
+        setMessages(prev => [...prev, { role: 'model', text: data.reply }]);
       }
-
-      if (response && response.text) {
-        setMessages(prev => [...prev, { role: 'model', text: response.text }]);
-      }
-
     } catch (error) {
       console.error(error);
       setMessages(prev => [...prev, { 

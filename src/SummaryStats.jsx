@@ -16,7 +16,7 @@ const SummaryStats = ({
   const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpense) / totalIncome) * 100) : 0;
   
   const isBudgetExceeded = totalExpense > budgetLimit;
-  const budgetUsagePercent = Math.min(100, Math.round((totalExpense / budgetLimit) * 100));
+  const budgetUsagePercent = budgetLimit > 0 ? Math.min(100, Math.round((totalExpense / budgetLimit) * 100)) : (totalExpense > 0 ? 100 : 0);
   const remainingBudget = Math.max(0, budgetLimit - totalExpense);
 
   const isSavingsTargetMet = savingsRate >= targetRate;
@@ -32,7 +32,7 @@ const SummaryStats = ({
           </div>
           <div className="stat-info">
             <div className="stat-title">{getTranslation('totalIncome', language)}</div>
-            <div className="stat-value" style={{ fontSize: '1.25rem', fontWeight: 700 }}>{formatCurrency(totalIncome, currency, language)}</div>
+            <div className="stat-value" style={{ fontSize: 'clamp(1.05rem, 1.4vw, 1.25rem)', fontWeight: 700 }}>{formatCurrency(totalIncome, currency, language)}</div>
           </div>
         </div>
       </div>
@@ -45,13 +45,13 @@ const SummaryStats = ({
           </div>
           <div className="stat-info">
             <div className="stat-title">{getTranslation('totalExpense', language)}</div>
-            <div className="stat-value" style={{ fontSize: '1.25rem', fontWeight: 700 }}>{formatCurrency(totalExpense, currency, language)}</div>
+            <div className="stat-value" style={{ fontSize: 'clamp(1.05rem, 1.4vw, 1.25rem)', fontWeight: 700 }}>{formatCurrency(totalExpense, currency, language)}</div>
           </div>
         </div>
         
         {/* Budget Status */}
         <div style={{ marginTop: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', fontSize: '0.75rem', marginBottom: '4px' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: isBudgetExceeded ? '#ef4444' : '#10b981', fontWeight: 600 }}>
               {isBudgetExceeded ? (
                 <>
@@ -92,13 +92,13 @@ const SummaryStats = ({
           </div>
           <div className="stat-info">
             <div className="stat-title">{getTranslation('savingsRate', language)}</div>
-            <div className="stat-value" style={{ fontSize: '1.25rem', fontWeight: 700 }}>{savingsRate}%</div>
+            <div className="stat-value" style={{ fontSize: 'clamp(1.05rem, 1.4vw, 1.25rem)', fontWeight: 700 }}>{savingsRate}%</div>
           </div>
         </div>
 
         {/* Savings Target Status */}
         <div style={{ marginTop: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', fontSize: '0.75rem', marginBottom: '4px' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: isSavingsTargetMet ? '#10b981' : '#f57c00', fontWeight: 600 }}>
               {isSavingsTargetMet ? (
                 <>
@@ -113,7 +113,7 @@ const SummaryStats = ({
               )}
             </span>
             <span style={{ color: 'var(--text-light)' }}>
-              {getTranslation('settings', language)}: {targetRate}%
+              {getTranslation('targetLabel', language)}: {targetRate}%
             </span>
           </div>
           {/* Progress Bar */}

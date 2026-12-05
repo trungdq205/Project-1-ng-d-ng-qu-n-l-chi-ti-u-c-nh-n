@@ -18,6 +18,14 @@ async function checkGroupAccess(groupId, userId) {
 }
 
 /**
+ * Lấy tập hợp ID thành viên thuộc đúng nhóm
+ */
+async function getGroupMemberIds(conn, groupId) {
+  const [rows] = await conn.query('SELECT id FROM group_members WHERE group_id = ?', [groupId]);
+  return new Set(rows.map((r) => Number(r.id)));
+}
+
+/**
  * Thuật toán tối ưu hóa công nợ (Greedy Min-Cash-Flow)
  */
 function computeBalancesAndSettlements(members, expenses, splits, settlements) {
@@ -332,6 +340,27 @@ router.delete('/:id/members/:memberId', authenticateToken, async (req, res) => {
       return res.status(400).json({ message: 'Không thể xóa trưởng nhóm' });
     }
 
+    const [[paidRef]] = await db.query(
+      'SELECT id FROM group_expenses WHERE group_id = ? AND paid_by_member_id = ? LIMIT 1',
+      [groupId, memberId]
+    );
+    const [[splitRef]] = await db.query(
+      `SELECT gs.id FROM group_expense_splits gs
+       JOIN group_expenses ge ON gs.expense_id = ge.id
+       WHERE ge.group_id = ? AND gs.member_id = ? LIMIT 1`,
+      [groupId, memberId]
+    );
+    const [[settleRef]] = await db.query(
+      'SELECT id FROM group_settlements WHERE group_id = ? AND (from_member_id = ? OR to_member_id = ?) LIMIT 1',
+      [groupId, memberId, memberId]
+    );
+
+    if (paidRef || splitRef || settleRef) {
+      return res.status(400).json({
+        message: 'Không thể xóa thành viên đã có giao dịch chi tiêu, chia tiền hoặc thanh toán công nợ trong nhóm'
+      });
+    }
+
     await db.query('DELETE FROM group_members WHERE id = ? AND group_id = ?', [memberId, groupId]);
     res.json({ message: 'Đã xóa thành viên' });
   } catch (error) {
@@ -378,6 +407,11 @@ router.post('/:id/expenses', authenticateToken, async (req, res) => {
       throw new Error('Bạn không có quyền truy cập nhóm này');
     }
 
+    const memberIds = await getGroupMemberIds(connection, groupId);
+    if (paid_by_member_id && !memberIds.has(Number(paid_by_member_id))) {
+      throw new Error('Thành viên thanh toán không thuộc nhóm này');
+    }
+
     if (expense_type === 'fund_in') {
       if (!paid_by_member_id) throw new Error('Vui lòng chọn thành viên đóng quỹ');
       await connection.query(
@@ -414,6 +448,12 @@ router.post('/:id/expenses', authenticateToken, async (req, res) => {
     if (!paid_by_member_id) throw new Error('Vui lòng chọn người thanh toán');
     if (!participants || participants.length === 0) {
       throw new Error('Vui lòng chọn ít nhất 1 thành viên tham gia chia tiền');
+    }
+    for (const p of participants) {
+      const mId = typeof p === 'object' ? p.member_id : p;
+      if (!memberIds.has(Number(mId))) {
+        throw new Error('Có thành viên tham gia chia tiền không thuộc nhóm này');
+      }
     }
 
     const [expRes] = await connection.query(
@@ -475,6 +515,12 @@ router.delete('/:id/expenses/:expenseId', authenticateToken, async (req, res) =>
     const hasAccess = await checkGroupAccess(groupId, userId);
     if (!hasAccess) throw new Error('Bạn không có quyền thao tác nhóm này');
 
+    const [groupRows] = await connection.query(
+      'SELECT fund_balance FROM finance_groups WHERE id = ? FOR UPDATE',
+      [groupId]
+    );
+    if (!groupRows.length) throw new Error('Không tìm thấy nhóm');
+
     const [expRows] = await connection.query(
       'SELECT * FROM group_expenses WHERE id = ? AND group_id = ?',
       [expenseId, groupId]
@@ -483,8 +529,11 @@ router.delete('/:id/expenses/:expenseId', authenticateToken, async (req, res) =>
 
     const exp = expRows[0];
     if (exp.expense_type === 'fund_in') {
+      if (Number(groupRows[0].fund_balance) < Number(exp.amount)) {
+        throw new Error('Không thể xóa khoản đóng quỹ này vì quỹ chung đã được chi tiêu vượt phần số dư còn lại');
+      }
       await connection.query(
-        'UPDATE finance_groups SET fund_balance = GREATEST(0, fund_balance - ?) WHERE id = ?',
+        'UPDATE finance_groups SET fund_balance = fund_balance - ? WHERE id = ?',
         [exp.amount, groupId]
       );
     } else if (exp.expense_type === 'fund_out') {
@@ -521,6 +570,11 @@ router.post('/:id/settlements', authenticateToken, async (req, res) => {
   try {
     const group = await checkGroupAccess(groupId, userId);
     if (!group) return res.status(404).json({ message: 'Không tìm thấy nhóm' });
+
+    const memberIds = await getGroupMemberIds(db, groupId);
+    if (!memberIds.has(Number(from_member_id)) || !memberIds.has(Number(to_member_id))) {
+      return res.status(400).json({ message: 'Thành viên thanh toán công nợ không thuộc nhóm này' });
+    }
 
     const txDate = date || new Date().toISOString().split('T')[0];
     const [result] = await db.query(

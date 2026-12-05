@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Component, Lock, Mail, User } from 'lucide-react';
 import './App.css'; // Mượn tạm CSS của App
+import { apiUrl } from './apiConfig';
 
 const Login = ({ onLoginSuccess }) => {
   const [isLoginView, setIsLoginView] = useState(true);
@@ -14,8 +15,8 @@ const Login = ({ onLoginSuccess }) => {
     setIsLoading(true);
 
     const url = isLoginView 
-      ? 'http://localhost:5000/api/auth/login'
-      : 'http://localhost:5000/api/auth/register';
+      ? apiUrl('/auth/login')
+      : apiUrl('/auth/register');
 
     try {
       const response = await fetch(url, {

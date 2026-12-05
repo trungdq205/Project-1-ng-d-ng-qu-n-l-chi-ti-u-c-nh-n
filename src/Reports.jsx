@@ -28,6 +28,7 @@ import {
 import { getExpenseColor } from './colors';
 import { getTranslation, formatCurrency, formatCurrencyCompact } from './utils';
 import { ChartsRow } from './Charts';
+import { apiUrl } from './apiConfig';
 
 const INCOME_COLORS = ['#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#f59e0b', '#ec4899'];
 
@@ -52,7 +53,7 @@ const Reports = ({ selectedMonth, language = 'vi', currency = 'VND' }) => {
     setIsLoading(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/reports/monthly?month=${m}&year=${y}`, {
+      const res = await fetch(apiUrl(`/reports/monthly?month=${m}&year=${y}`), {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {
@@ -70,7 +71,7 @@ const Reports = ({ selectedMonth, language = 'vi', currency = 'VND' }) => {
     setIsLoading(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/reports/yearly?year=${y}`, {
+      const res = await fetch(apiUrl(`/reports/yearly?year=${y}`), {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {

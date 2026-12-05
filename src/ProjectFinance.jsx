@@ -24,8 +24,10 @@ import {
   Legend
 } from 'recharts';
 import { formatCurrency } from './utils';
+import MoneyInput from './MoneyInput';
+import { apiUrl } from './apiConfig';
 
-const API_BASE = 'http://localhost:5000/api/projects';
+const API_BASE = apiUrl('/projects');
 
 const STATUS_MAP = {
   planning: { vi: 'Đang lên kế hoạch', en: 'Planning', color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)' },
@@ -554,7 +556,7 @@ const ProjectFinance = ({ language = 'vi', currency = 'VND' }) => {
           </div>
 
           {/* 2 Cột: Hạng mục ngân sách & Biểu đồ đối chiếu */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '24px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 310px), 1fr))', gap: '24px' }}>
             {/* Danh sách hạng mục chi tiêu */}
             <div className="glass-card" style={{ padding: '24px' }}>
               <h3 style={{ fontSize: '1.08rem', fontWeight: 700, marginBottom: '16px', color: 'var(--text-dark)' }}>
@@ -755,9 +757,11 @@ const ProjectFinance = ({ language = 'vi', currency = 'VND' }) => {
                   <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.9rem', fontWeight: 600 }}>
                     {isVi ? `Ngân sách dự kiến (${currency})` : `Planned Budget (${currency})`}
                   </label>
-                  <input
-                    type="number" min="0" value={pBudget} onChange={(e) => setPBudget(e.target.value)}
-                    placeholder="VD: 15000000"
+                  <MoneyInput
+                    allowDecimal={currency === 'USD'}
+                    value={pBudget}
+                    onChange={setPBudget}
+                    placeholder="VD: 15 000 000"
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--text-dark)' }}
                   />
                 </div>
@@ -765,8 +769,10 @@ const ProjectFinance = ({ language = 'vi', currency = 'VND' }) => {
                   <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.9rem', fontWeight: 600 }}>
                     {isVi ? `Mục tiêu thu (nếu có) (${currency})` : `Expected Income (${currency})`}
                   </label>
-                  <input
-                    type="number" min="0" value={pRevenue} onChange={(e) => setPRevenue(e.target.value)}
+                  <MoneyInput
+                    allowDecimal={currency === 'USD'}
+                    value={pRevenue}
+                    onChange={setPRevenue}
                     placeholder={isVi ? 'Để 0 nếu chỉ chi tiêu' : '0 if expense-only'}
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--text-dark)' }}
                   />
@@ -841,9 +847,12 @@ const ProjectFinance = ({ language = 'vi', currency = 'VND' }) => {
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.9rem', fontWeight: 600 }}>
                   {isVi ? `Số tiền dự trù (${currency}) *` : `Allocated Amount (${currency}) *`}
                 </label>
-                <input
-                  type="number" min="1" required value={bAmount} onChange={(e) => setBAmount(e.target.value)}
-                  placeholder="VD: 5000000"
+                <MoneyInput
+                  required
+                  allowDecimal={currency === 'USD'}
+                  value={bAmount}
+                  onChange={setBAmount}
+                  placeholder="VD: 5 000 000"
                   style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--text-dark)' }}
                 />
               </div>
@@ -919,9 +928,12 @@ const ProjectFinance = ({ language = 'vi', currency = 'VND' }) => {
                   <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.9rem', fontWeight: 600 }}>
                     {isVi ? `Số tiền (${currency}) *` : `Amount (${currency}) *`}
                   </label>
-                  <input
-                    type="number" min="1" required value={txAmount} onChange={(e) => setTxAmount(e.target.value)}
-                    placeholder="VD: 1500000"
+                  <MoneyInput
+                    required
+                    allowDecimal={currency === 'USD'}
+                    value={txAmount}
+                    onChange={setTxAmount}
+                    placeholder="VD: 1 500 000"
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--text-dark)' }}
                   />
                 </div>

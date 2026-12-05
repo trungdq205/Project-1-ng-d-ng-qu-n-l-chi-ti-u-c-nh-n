@@ -2,7 +2,7 @@
  * Đảm bảo đầy đủ danh mục Thu và 13 danh mục Chi chuẩn.
  */
 async function ensureDefaultCategories(db) {
-  const [existing] = await db.query('SELECT id, name, type FROM categories');
+  const [existing] = await db.query('SELECT id, name, type FROM categories WHERE user_id IS NULL');
   const findByName = (name) => existing.find((c) => c.name === name);
 
   // Chuẩn hóa tên danh mục cũ nếu chưa có tên mới
@@ -44,12 +44,12 @@ async function ensureDefaultCategories(db) {
     ['Chi phí phát sinh khác', 'expense', '#78909C']
   ];
 
-  const [refreshed] = await db.query('SELECT name, type FROM categories');
+  const [refreshed] = await db.query('SELECT name, type FROM categories WHERE user_id IS NULL');
   const existingSet = new Set(refreshed.map((c) => `${c.type}:${c.name}`));
 
   for (const [name, type, color] of defaultCategories) {
     if (!existingSet.has(`${type}:${name}`)) {
-      await db.query('INSERT INTO categories (name, type, color) VALUES (?, ?, ?)', [name, type, color]);
+      await db.query('INSERT INTO categories (user_id, name, type, color) VALUES (NULL, ?, ?, ?)', [name, type, color]);
     }
   }
 }
@@ -58,7 +58,30 @@ async function ensureDefaultCategories(db) {
  * Tạo và đảm bảo đầy đủ các bảng cho nghiệp vụ Tài chính Nhóm & Tài chính Dự án.
  */
 async function ensureExtendedSchema(db) {
+  // Đảm bảo bảng categories hỗ trợ danh mục mặc định (user_id IS NULL) và danh mục riêng của user
+  const [catCols] = await db.query('SHOW COLUMNS FROM categories');
+  const catColMap = new Map(catCols.map((c) => [c.Field, c]));
+  if (!catColMap.has('user_id')) {
+    await db.query('ALTER TABLE categories ADD COLUMN user_id INT NULL AFTER id');
+    try {
+      await db.query('ALTER TABLE categories ADD CONSTRAINT fk_categories_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE');
+    } catch {
+      // Bỏ qua nếu constraint đã tồn tại
+    }
+  }
+
   await ensureDefaultCategories(db);
+
+  // Đảm bảo bảng users có cấu hình hạn mức chi tiêu & mục tiêu tiết kiệm theo từng tài khoản
+  const [userCols] = await db.query('SHOW COLUMNS FROM users');
+  const userColMap = new Map(userCols.map((c) => [c.Field, c]));
+  if (!userColMap.has('monthly_budget_limit')) {
+    await db.query('ALTER TABLE users ADD COLUMN monthly_budget_limit DECIMAL(15, 2) NOT NULL DEFAULT 10000000.00');
+  }
+  if (!userColMap.has('savings_target_rate')) {
+    await db.query('ALTER TABLE users ADD COLUMN savings_target_rate TINYINT NOT NULL DEFAULT 20');
+  }
+
   // 1. Bảng Nhóm tài chính
   await db.query(`
     CREATE TABLE IF NOT EXISTS finance_groups (
@@ -184,6 +207,184 @@ async function ensureExtendedSchema(db) {
       FOREIGN KEY (budget_id) REFERENCES project_budgets(id) ON DELETE SET NULL
     )
   `);
+
+  // 9. Bảng Quản lý Đa nguồn tiền (Wallets / Accounts)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS wallets (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      name VARCHAR(100) NOT NULL,
+      type ENUM('cash', 'bank', 'e_wallet', 'credit', 'savings') NOT NULL DEFAULT 'cash',
+      balance DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+      credit_limit DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+      statement_day TINYINT NULL,
+      due_day TINYINT NULL,
+      color VARCHAR(20) DEFAULT '#3b82f6',
+      icon VARCHAR(50) DEFAULT 'wallet',
+      is_active BOOLEAN DEFAULT TRUE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 10. Bảng Hạn mức Ngân sách theo danh mục (Budgets)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS budgets (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      category_id INT NOT NULL,
+      amount_limit DECIMAL(15, 2) NOT NULL,
+      month TINYINT NOT NULL,
+      year INT NOT NULL,
+      alert_threshold TINYINT DEFAULT 80,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_user_cat_month (user_id, category_id, month, year),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 11. Bảng Giao dịch Định kỳ (Recurring Transactions)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS recurring_transactions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      wallet_id INT NOT NULL,
+      category_id INT NOT NULL,
+      amount DECIMAL(15, 2) NOT NULL,
+      frequency ENUM('daily', 'weekly', 'monthly', 'yearly') NOT NULL DEFAULT 'monthly',
+      day_of_month TINYINT NULL,
+      next_run_date DATE NOT NULL,
+      description VARCHAR(255),
+      is_active BOOLEAN DEFAULT TRUE,
+      last_executed_date DATE NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (wallet_id) REFERENCES wallets(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 12. Nâng cấp bảng transactions hỗ trợ Đa ví & Chuyển tiền nội bộ (không mất dữ liệu cũ)
+  const [txCols] = await db.query('SHOW COLUMNS FROM transactions');
+  const colMap = new Map(txCols.map((c) => [c.Field, c]));
+
+  if (colMap.get('category_id')?.Null === 'NO') {
+    await db.query('ALTER TABLE transactions MODIFY COLUMN category_id INT NULL');
+  }
+  if (!colMap.has('wallet_id')) {
+    await db.query('ALTER TABLE transactions ADD COLUMN wallet_id INT NULL AFTER user_id');
+  }
+  if (!colMap.has('type')) {
+    await db.query("ALTER TABLE transactions ADD COLUMN type ENUM('income', 'expense', 'transfer') NULL AFTER category_id");
+  }
+  if (!colMap.has('destination_wallet_id')) {
+    await db.query('ALTER TABLE transactions ADD COLUMN destination_wallet_id INT NULL AFTER description');
+  }
+  if (!colMap.has('transfer_fee')) {
+    await db.query('ALTER TABLE transactions ADD COLUMN transfer_fee DECIMAL(15, 2) NOT NULL DEFAULT 0.00 AFTER destination_wallet_id');
+  }
+
+  // Đồng bộ cột type cho các giao dịch cũ
+  await db.query(`
+    UPDATE transactions t
+    JOIN categories c ON t.category_id = c.id
+    SET t.type = c.type
+    WHERE t.type IS NULL
+  `);
+
+  // Backfill ví mặc định cho tất cả người dùng hiện có nếu chưa có ví
+  const [allUsers] = await db.query('SELECT id FROM users');
+  for (const u of allUsers) {
+    await ensureUserDefaultWallet(db, u.id);
+  }
+
+  // 13. Bảng Chia sẻ dữ liệu (Data Sharing)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS data_shares (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      owner_user_id INT NOT NULL,
+      recipient_email VARCHAR(150) NOT NULL,
+      recipient_user_id INT NULL,
+      scope ENUM('summary', 'transactions', 'all') NOT NULL DEFAULT 'summary',
+      note VARCHAR(255) NULL,
+      share_token VARCHAR(64) NOT NULL,
+      status ENUM('active', 'revoked') NOT NULL DEFAULT 'active',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_share_token (share_token),
+      FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (recipient_user_id) REFERENCES users(id) ON DELETE SET NULL
+    )
+  `);
+
+  // 14. Bảng Lời nhắc nhở cá nhân (User Reminders)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS user_reminders (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      title VARCHAR(150) NOT NULL,
+      reminder_type ENUM('daily_log', 'bill', 'budget', 'custom') NOT NULL DEFAULT 'custom',
+      reminder_time VARCHAR(10) NOT NULL DEFAULT '20:00',
+      repeat_rule ENUM('daily', 'weekly', 'monthly', 'once') NOT NULL DEFAULT 'daily',
+      is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      note VARCHAR(255) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 15. Bảng Phản hồi người dùng (User Feedback)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS user_feedback (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      category ENUM('bug', 'feature', 'ui', 'other') NOT NULL DEFAULT 'feature',
+      rating TINYINT NOT NULL DEFAULT 5,
+      subject VARCHAR(150) NOT NULL,
+      message TEXT NOT NULL,
+      status ENUM('submitted', 'reviewed') NOT NULL DEFAULT 'submitted',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+}
+
+/**
+ * Đảm bảo mỗi người dùng luôn có ít nhất 1 ví mặc định và gán giao dịch cũ chưa có wallet_id vào ví đó.
+ */
+async function ensureUserDefaultWallet(db, userId) {
+  const [existingWallets] = await db.query(
+    'SELECT id FROM wallets WHERE user_id = ? ORDER BY id ASC',
+    [userId]
+  );
+
+  let defaultWalletId;
+  if (existingWallets.length === 0) {
+    const [unlinkedSums] = await db.query(
+      `SELECT 
+         COALESCE(SUM(CASE WHEN COALESCE(t.type, c.type) = 'income' THEN t.amount ELSE 0 END), 0) as totalIn,
+         COALESCE(SUM(CASE WHEN COALESCE(t.type, c.type) = 'expense' THEN t.amount ELSE 0 END), 0) as totalOut
+       FROM transactions t
+       LEFT JOIN categories c ON t.category_id = c.id
+       WHERE t.user_id = ? AND t.wallet_id IS NULL`,
+      [userId]
+    );
+    const initialBalance = Number(unlinkedSums[0].totalIn || 0) - Number(unlinkedSums[0].totalOut || 0);
+    const [wRes] = await db.query(
+      `INSERT INTO wallets (user_id, name, type, balance, color, icon) VALUES (?, 'Tiền mặt', 'cash', ?, '#10b981', 'banknote')`,
+      [userId, initialBalance]
+    );
+    defaultWalletId = wRes.insertId;
+  } else {
+    defaultWalletId = existingWallets[0].id;
+  }
+
+  await db.query(
+    'UPDATE transactions SET wallet_id = ? WHERE user_id = ? AND wallet_id IS NULL',
+    [defaultWalletId, userId]
+  );
+
+  return defaultWalletId;
 }
 
 async function seedExtendedSampleData(db, userId, userName, userEmail) {
@@ -344,6 +545,78 @@ async function seedExtendedSampleData(db, userId, userName, userEmail) {
       ]
     );
   }
+
+  // Seed thêm các nguồn tiền mẫu (Bank, Ví điện tử, Thẻ tín dụng) nếu user mới chỉ có <= 1 ví
+  const [userWallets] = await db.query('SELECT id FROM wallets WHERE user_id = ? ORDER BY id ASC', [userId]);
+  if (userWallets.length <= 1) {
+    await db.query(
+      `INSERT INTO wallets (user_id, name, type, balance, credit_limit, statement_day, due_day, color, icon)
+       VALUES
+       (?, 'Techcombank', 'bank', 12500000, 0, NULL, NULL, '#3b82f6', 'landmark'),
+       (?, 'Ví MoMo', 'e_wallet', 850000, 0, NULL, NULL, '#ec4899', 'smartphone'),
+       (?, 'VPBank Visa', 'credit', 1800000, 20000000, 20, 5, '#8b5cf6', 'credit-card')`,
+      [userId, userId, userId]
+    );
+  }
+
+  // Seed ngân sách tháng hiện tại mẫu nếu chưa có
+  const now = new Date();
+  const curMonth = now.getMonth() + 1;
+  const curYear = now.getFullYear();
+  const [existingBudgets] = await db.query('SELECT COUNT(*) as cnt FROM budgets WHERE user_id = ?', [userId]);
+  if (existingBudgets[0].cnt === 0) {
+    const [cats] = await db.query("SELECT id, name FROM categories WHERE type = 'expense'");
+    const getExpId = (name) => cats.find((c) => c.name === name)?.id;
+    const foodId = getExpId('Ăn uống');
+    const billId = getExpId('Hóa đơn và dịch vụ định kỳ');
+    const transportId = getExpId('Di chuyển và phương tiện');
+
+    if (foodId) {
+      await db.query(
+        'INSERT IGNORE INTO budgets (user_id, category_id, amount_limit, month, year, alert_threshold) VALUES (?, ?, 4000000, ?, ?, 80)',
+        [userId, foodId, curMonth, curYear]
+      );
+    }
+    if (billId) {
+      await db.query(
+        'INSERT IGNORE INTO budgets (user_id, category_id, amount_limit, month, year, alert_threshold) VALUES (?, ?, 2500000, ?, ?, 80)',
+        [userId, billId, curMonth, curYear]
+      );
+    }
+    if (transportId) {
+      await db.query(
+        'INSERT IGNORE INTO budgets (user_id, category_id, amount_limit, month, year, alert_threshold) VALUES (?, ?, 1500000, ?, ?, 80)',
+        [userId, transportId, curMonth, curYear]
+      );
+    }
+  }
+
+  // Seed giao dịch định kỳ mẫu nếu chưa có
+  const [existingRecurring] = await db.query('SELECT COUNT(*) as cnt FROM recurring_transactions WHERE user_id = ?', [userId]);
+  if (existingRecurring[0].cnt === 0) {
+    const [walletsAfter] = await db.query('SELECT id FROM wallets WHERE user_id = ? ORDER BY id ASC', [userId]);
+    const [cats] = await db.query("SELECT id, name FROM categories WHERE type = 'expense'");
+    const homeId = cats.find((c) => c.name === 'Nhà ở và sinh hoạt')?.id;
+    const billId = cats.find((c) => c.name === 'Hóa đơn và dịch vụ định kỳ')?.id;
+    const firstWalletId = walletsAfter[0]?.id;
+
+    if (firstWalletId && homeId) {
+      const nextMonthDate = `${curYear}-${String(curMonth).padStart(2, '0')}-28`;
+      await db.query(
+        `INSERT INTO recurring_transactions (user_id, wallet_id, category_id, amount, frequency, day_of_month, next_run_date, description, is_active)
+         VALUES (?, ?, ?, 3500000, 'monthly', 5, ?, 'Tiền thuê nhà hàng tháng', TRUE)`,
+        [userId, firstWalletId, homeId, nextMonthDate]
+      );
+    }
+    if (firstWalletId && billId) {
+      const nextBillDate = `${curYear}-${String(curMonth).padStart(2, '0')}-25`;
+      await db.query(
+        `INSERT INTO recurring_transactions (user_id, wallet_id, category_id, amount, frequency, day_of_month, next_run_date, description, is_active)
+         VALUES (?, ?, ?, 250000, 'monthly', 15, ?, 'Cước Internet WiFi tháng', TRUE)`,
+        [userId, firstWalletId, billId, nextBillDate]
+      );
+    }
+  }
 }
 
-module.exports = { ensureExtendedSchema, seedExtendedSampleData };
+module.exports = { ensureExtendedSchema, seedExtendedSampleData, ensureUserDefaultWallet };
